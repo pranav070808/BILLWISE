@@ -1,0 +1,28 @@
+{
+  "routes": [
+    { "path": "/", "title": "Dashboard" },
+    { "path": "/procurement/quotations", "title": "Supplier Quotations" },
+    { "path": "/procurement/quote-management", "title": "Quote Management" },
+    { "path": "/procurement/comparison", "title": "Supplier Comparison" },
+    { "path": "/procurement/decisions", "title": "Purchase Decisions" },
+    { "path": "/procurement/history", "title": "Purchase History" },
+    { "path": "/invoices/management", "title": "Invoice Management" },
+    { "path": "/invoices/upload", "title": "Invoice Upload" },
+    { "path": "/invoices/manual-entry", "title": "Manual Invoice Entry" },
+    { "path": "/invoices/verification", "title": "Invoice / PO Verification" },
+    { "path": "/invoices/history", "title": "Verification History" },
+    { "path": "/financial/leaks", "title": "Financial Leak Detector" },
+    { "path": "/financial/price-memory", "title": "Supplier Price Memory" },
+    { "path": "/financial/time-machine", "title": "Invoice Time Machine" },
+    { "path": "/financial/simulator", "title": "What-if Simulator" },
+    { "path": "/financial/copilot", "title": "AI Negotiation Copilot" },
+    { "path": "/insights/reports", "title": "Financial Reports" },
+    { "path": "/insights/analytics", "title": "Procurement Analytics" },
+    { "path": "/insights/savings", "title": "Savings History" },
+    { "path": "/insights/suppliers", "title": "Supplier Insights" },
+    { "path": "/settings/business", "title": "Business Profile" },
+    { "path": "/settings/preferences", "title": "Preferences" },
+    { "path": "/settings/account", "title": "Account Settings" },
+    { "path": "/settings/help", "title": "Help and Support" }
+  ]
+}
