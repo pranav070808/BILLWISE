@@ -1,67 +1,36 @@
-\# BillWise Backend
+# BillWise Backend
 
+FastAPI backend for BillWise procurement and financial intelligence. Data is stored in a local SQLite database at `backend/billwise.db`.
 
+## Setup on Windows
 
-FastAPI backend for BillWise procurement and financial intelligence.
-
-
-
-\## Setup on Windows
-
-
-
-Run these commands from the project root:
-
-
+Run these commands from the repository root (the folder containing `backend` and `package.json`):
 
 ```powershell
-
-cd "C:\\Users\\prana\\Documents\\Codex\\BILLWISE-main"
-
 python -m venv .venv
-
-.\\.venv\\Scripts\\python.exe -m pip install -r backend\\requirements.txt
-
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
+## Start the API
 
-
-\## Start the API
-
-
-
-From the project root:
-
-
+From the repository root:
 
 ```powershell
-
-.\\.venv\\Scripts\\python.exe -m uvicorn main:app --app-dir backend --reload
-
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --reload
 ```
 
+Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) to explore the API.
 
+## Run tests
 
-Open http://127.0.0.1:8000/docs in your browser.
-
-
-
-\## Run backend tests
-
-
-
-From the project root:
-
-
+From the repository root:
 
 ```powershell
-
-.\\.venv\\Scripts\\python.exe -m pytest -q backend\\test\_api.py
-
+.\.venv\Scripts\python.exe -m pytest -q backend\test_api.py
 ```
 
+Tests use isolated temporary databases and do not overwrite the local BillWise database.
 
+## Notes
 
-The SQLite database is created in `backend\\billwise.db`. Tests use separate temporary databases.
-
-
+The frontend development server at `http://localhost:5173` is allowed by the API's CORS settings. Uploaded quotation and invoice files are not processed by the backend; enter invoice fields manually.
