@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import {
   ArrowRight,
   BarChart3,
@@ -115,7 +115,7 @@ function App() {
     return () => { active = false }
   }, [])
 
-  const unlockWorkspace = async (event: React.FormEvent<HTMLFormElement>) => {
+  const unlockWorkspace = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const candidate = accessCode.trim()
     if (!candidate) { setAccessError('Enter the workspace access code.'); return }
