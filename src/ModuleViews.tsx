@@ -499,105 +499,73 @@ const simulatorItems = uniqueValues([
 ])
 
 function SimulatorWorkspace({ onToast }: ModuleProps) {
-  const initialReference = findSimulatorReference('Vertex Office', 'Ergonomic chairs')
-  const [supplier, setSupplier] = useState('Vertex Office')
-  const [item, setItem] = useState('Ergonomic chairs')
-  const [quantity, setQuantity] = useState(initialReference?.quantity ?? 5)
-  const [unitPrice, setUnitPrice] = useState(initialReference?.unitPrice ?? 8200)
-  const [shipping, setShipping] = useState(initialReference?.shipping ?? 500)
-  const [discount, setDiscount] = useState(initialReference?.discount ?? 300)
-  const [taxRate, setTaxRate] = useState(initialReference?.taxRate ?? 18)
-  const [scenarios, setScenarios] = useState<Array<{ name: string; total: number; difference: number }>>([])
-
-  const reference = findSimulatorReference(supplier, item) ?? initialReference
-  const suppliersForItem = uniqueValues([
-    ...invoiceRecords.filter((record) => record.item === item).map((record) => record.supplier),
-    ...quoteRecords.filter((record) => record.item === item).map((record) => record.supplier),
-  ])
-  const original = lineTotal(reference?.quantity ?? 5, reference?.unitPrice ?? 8200, reference?.shipping ?? 500, reference?.discount ?? 300, reference?.taxRate ?? 18)
+  type SavedScenario = { name: string; total: number; difference: number }
+  const [quotes, setQuotes] = useState<ApiQuote[]>([])
+  const [supplier, setSupplier] = useState('')
+  const [item, setItem] = useState('')
+  const [quantity, setQuantity] = useState(1)
+  const [unitPrice, setUnitPrice] = useState(0)
+  const [shipping, setShipping] = useState(0)
+  const [discount, setDiscount] = useState(0)
+  const [taxRate, setTaxRate] = useState(0)
+  const [scenarios, setScenarios] = useState<SavedScenario[]>([])
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    void Promise.all([billwiseApi.quotes(), billwiseApi.simulations()]).then(([quoteRows, saved]) => {
+      setQuotes(quoteRows)
+      const firstQuote = quoteRows[0]
+      const firstItem = firstQuote?.items[0]
+      if (firstQuote && firstItem) {
+        setSupplier(firstQuote.supplier_name); setItem(firstItem.item_name)
+        setQuantity(firstItem.quantity); setUnitPrice(firstItem.unit_price)
+        setShipping(firstQuote.shipping_cost); setDiscount(firstQuote.discount_amount)
+        const taxableBase = firstQuote.items_subtotal + firstQuote.shipping_cost - firstQuote.discount_amount
+        setTaxRate(taxableBase > 0 ? firstQuote.tax_amount / taxableBase * 100 : 0)
+      }
+      setScenarios(saved.map((row) => {
+        const approved = Number(row.approved_purchase_total ?? row.simulated_total)
+        const total = Number(row.simulated_total)
+        return { name: String(row.scenario_name), total, difference: approved - total }
+      }))
+      setError('')
+    }).catch((reason) => setError(errorMessage(reason)))
+  }, [])
+  const allItems = uniqueValues(quotes.flatMap((quote) => quote.items.map((row) => row.item_name)))
+  const suppliersForItem = uniqueValues(quotes.filter((quote) => quote.items.some((row) => row.item_name === item)).map((quote) => quote.supplier_name))
+  const referenceQuote = quotes.find((quote) => quote.supplier_name === supplier && quote.items.some((row) => row.item_name === item))
+  const referenceItem = referenceQuote?.items.find((row) => row.item_name === item)
+  const original = lineTotal(referenceItem?.quantity ?? quantity, referenceItem?.unit_price ?? unitPrice, referenceQuote?.shipping_cost ?? shipping, referenceQuote?.discount_amount ?? discount, referenceQuote && (referenceQuote.items_subtotal + referenceQuote.shipping_cost - referenceQuote.discount_amount) > 0 ? referenceQuote.tax_amount / (referenceQuote.items_subtotal + referenceQuote.shipping_cost - referenceQuote.discount_amount) * 100 : taxRate)
   const modified = lineTotal(quantity, unitPrice, shipping, discount, taxRate)
   const difference = modified.total - original.total
-  const percentChange = original.total ? (difference / original.total) * 100 : 0
-
+  const percentChange = original.total ? difference / original.total * 100 : 0
   const applyReference = (nextSupplier: string, nextItem: string) => {
-    const next = findSimulatorReference(nextSupplier, nextItem)
-    if (!next) return
-    setQuantity(next.quantity)
-    setUnitPrice(next.unitPrice)
-    setShipping(next.shipping)
-    setDiscount(next.discount)
-    setTaxRate(next.taxRate)
+    const quote = quotes.find((row) => row.supplier_name === nextSupplier && row.items.some((entry) => entry.item_name === nextItem))
+    const found = quote?.items.find((entry) => entry.item_name === nextItem)
+    if (!quote || !found) return
+    setQuantity(found.quantity); setUnitPrice(found.unit_price); setShipping(quote.shipping_cost); setDiscount(quote.discount_amount)
+    const base = quote.items_subtotal + quote.shipping_cost - quote.discount_amount
+    setTaxRate(base > 0 ? quote.tax_amount / base * 100 : 0)
   }
-  const handleSupplierChange = (nextSupplier: string) => {
-    setSupplier(nextSupplier)
-    applyReference(nextSupplier, item)
+  const saveScenario = async () => {
+    if (!referenceQuote) { setError('Save a supplier quote before running a scenario.'); return }
+    setSaving(true)
+    try {
+      const result = await billwiseApi.runSimulation({
+        purchase_request_id: referenceQuote.purchase_request_id,
+        scenario_name: `${supplier} · ${item}`,
+        quantity, unit_price: unitPrice, shipping_cost: shipping,
+        tax_amount: modified.tax, discount_amount: discount,
+      })
+      const approved = Number(result.approved_purchase_total ?? original.total)
+      const total = Number(result.simulated_total)
+      setScenarios((current) => [{ name: String(result.scenario_name), total, difference: approved - total }, ...current])
+      setError('')
+      onToast('Scenario calculated and saved to the BillWise backend.')
+    } catch (reason) { setError(errorMessage(reason)) }
+    finally { setSaving(false) }
   }
-  const handleItemChange = (nextItem: string) => {
-    const compatibleSuppliers = uniqueValues([
-      ...invoiceRecords.filter((record) => record.item === nextItem).map((record) => record.supplier),
-      ...quoteRecords.filter((record) => record.item === nextItem).map((record) => record.supplier),
-    ])
-    const nextSupplier = compatibleSuppliers.includes(supplier) ? supplier : compatibleSuppliers[0] ?? supplier
-    setItem(nextItem)
-    setSupplier(nextSupplier)
-    applyReference(nextSupplier, nextItem)
-  }
-  const reset = () => applyReference(supplier, item)
-
-  return <>
-    <WorkspaceHeader
-      eyebrow="Financial intelligence / scenario planning"
-      title="What-if financial simulator"
-      description="Compare a changed purchase with the matching item and supplier reference."
-      action={<Button variant="secondary" icon={<RotateCcw size={15} />} onClick={reset}>Reset scenario</Button>}
-    />
-    <ModuleNotice tone="info">Calculated values are frontend demonstrations. Tax is applied once to the discounted subtotal.</ModuleNotice>
-    <div className="simulator-page-layout">
-      <section className="panel module-panel">
-        <SectionHeading eyebrow="Scenario inputs" title="Change the purchase" detail="Choose a matching purchase reference, then adjust its inputs." />
-        <div className="simulator-page-form">
-          <label>Item<SelectField label="Item" value={item} onChange={handleItemChange} options={simulatorItems} /></label>
-          <label>Supplier<SelectField label="Supplier" value={supplier} onChange={handleSupplierChange} options={suppliersForItem} /></label>
-          <label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></label>
-          <label>Unit price<input type="number" min="0" value={unitPrice} onChange={(event) => setUnitPrice(Number(event.target.value))} /></label>
-          <label>Shipping<input type="number" min="0" value={shipping} onChange={(event) => setShipping(Number(event.target.value))} /></label>
-          <label>Discount<input type="number" min="0" value={discount} onChange={(event) => setDiscount(Number(event.target.value))} /></label>
-          <label>Tax rate (%)<input type="number" min="0" value={taxRate} onChange={(event) => setTaxRate(Number(event.target.value))} /></label>
-        </div>
-        <div className="simulator-page-actions">
-          <Button onClick={() => {
-            setScenarios((current) => [...current, { name: supplier + ' · ' + item, total: modified.total, difference }])
-            onToast('Scenario added to the comparison tray.')
-          }} icon={<Plus size={15} />}>Add scenario</Button>
-          <Button variant="ghost" onClick={reset}>Reset</Button>
-        </div>
-      </section>
-      <section className="panel module-panel simulator-output">
-        <div className="simulator-output__hero">
-          <div>
-            <Eyebrow>Modified procurement cost</Eyebrow>
-            <strong>{displayAmount(modified.total)}</strong>
-            <span>{supplier} · {item}</span>
-          </div>
-          <div className={cn('simulator-output__delta', difference <= 0 ? 'is-saving' : 'is-cost')}>
-            <span>{difference <= 0 ? 'Potential savings' : 'Additional expenditure'}</span>
-            <strong>{displayAmount(Math.abs(difference))}</strong>
-            <small>{difference <= 0 ? Math.abs(percentChange).toFixed(1) + '% below original' : percentChange.toFixed(1) + '% above original'}</small>
-          </div>
-        </div>
-        <div className="simulator-breakdown">
-          <div><span>Reference cost · {reference?.source ?? 'sample record'}</span><strong>{displayAmount(original.total)}</strong></div>
-          <div><span>Modified subtotal</span><strong>{displayAmount(modified.beforeTax)}</strong></div>
-          <div><span>Tax</span><strong>{displayAmount(modified.tax)}</strong></div>
-          <div><span>Cost difference</span><strong className={difference <= 0 ? 'positive-text' : 'negative-text'}>{difference >= 0 ? '+' : ''}{displayAmount(difference)}</strong></div>
-        </div>
-        <div className="scenario-tray">
-          <div className="panel__header"><SectionHeading eyebrow="Scenario tray" title="Saved alternatives" detail="Compare multiple what-if cases" /><StatusBadge tone="info">{scenarios.length} saved</StatusBadge></div>
-          {scenarios.length ? scenarios.map((scenario, index) => <div className="scenario-row" key={scenario.name + index}><span>{scenario.name}</span><strong>{displayAmount(scenario.total)}</strong><small className={scenario.difference <= 0 ? 'positive-text' : 'negative-text'}>{scenario.difference <= 0 ? 'Save ' : '+ '}{displayAmount(Math.abs(scenario.difference))}</small></div>) : <div className="empty-state"><Layers3 size={18} /><strong>No saved scenarios</strong><span>Add an alternative to compare it here.</span></div>}
-        </div>
-      </section>
-    </div>
-  </>
+  return <><WorkspaceHeader eyebrow="Financial intelligence / scenario planning" title="What-if financial simulator" description="Change a saved quote and persist the resulting scenario through the backend." /><ModuleNotice tone={error ? 'warning' : 'success'}>{error || 'Scenario calculations are deterministic. Saved scenarios are stored in the BillWise database.'}</ModuleNotice><div className="simulator-page-layout"><section className="panel module-panel"><SectionHeading eyebrow="Scenario inputs" title="Change the purchase" detail="Select a backend quote reference, then adjust its values." /><div className="simulator-page-form"><label>Item<SelectField label="Item" value={item} onChange={(next) => { setItem(next); const nextSupplier = quotes.find((quote) => quote.items.some((entry) => entry.item_name === next))?.supplier_name ?? ''; setSupplier(nextSupplier); applyReference(nextSupplier, next) }} options={allItems} /></label><label>Supplier<SelectField label="Supplier" value={supplier} onChange={(next) => { setSupplier(next); applyReference(next, item) }} options={suppliersForItem} /></label><label>Quantity<input type="number" min="0.01" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></label><label>Unit price<input type="number" min="0" value={unitPrice} onChange={(event) => setUnitPrice(Number(event.target.value))} /></label><label>Shipping<input type="number" min="0" value={shipping} onChange={(event) => setShipping(Number(event.target.value))} /></label><label>Discount<input type="number" min="0" value={discount} onChange={(event) => setDiscount(Number(event.target.value))} /></label><label>Tax rate (%)<input type="number" min="0" value={taxRate} onChange={(event) => setTaxRate(Number(event.target.value))} /></label></div><div className="simulator-page-actions"><Button disabled={saving || !referenceQuote} onClick={() => { void saveScenario() }} icon={<Plus size={15} />}>{saving ? 'Saving scenario…' : 'Calculate and save scenario'}</Button><Button variant="ghost" onClick={() => applyReference(supplier,item)}>Reset to quote</Button></div></section><section className="panel module-panel simulator-output"><div className="simulator-output__hero"><div><Eyebrow>Modified procurement cost</Eyebrow><strong>{displayAmount(modified.total)}</strong><span>{supplier || 'Select supplier'} · {item || 'Select item'}</span></div><div className={cn('simulator-output__delta', difference <= 0 ? 'is-saving' : 'is-cost')}><span>{difference <= 0 ? 'Potential savings' : 'Additional expenditure'}</span><strong>{displayAmount(Math.abs(difference))}</strong><small>{difference <= 0 ? Math.abs(percentChange).toFixed(1) + '% below original' : percentChange.toFixed(1) + '% above original'}</small></div></div><div className="simulator-breakdown"><div><span>Saved quote reference</span><strong>{displayAmount(original.total)}</strong></div><div><span>Modified subtotal</span><strong>{displayAmount(modified.beforeTax)}</strong></div><div><span>Tax</span><strong>{displayAmount(modified.tax)}</strong></div><div><span>Cost difference</span><strong className={difference <= 0 ? 'positive-text' : 'negative-text'}>{difference >= 0 ? '+' : ''}{displayAmount(difference)}</strong></div></div><div className="scenario-tray"><div className="panel__header"><SectionHeading eyebrow="Saved scenarios" title="Backend comparison tray" detail="Previously saved server calculations" /><StatusBadge tone="info">{scenarios.length} saved</StatusBadge></div>{scenarios.length ? scenarios.map((scenario,index) => <div className="scenario-row" key={scenario.name + index}><span>{scenario.name}</span><strong>{displayAmount(scenario.total)}</strong><small className={scenario.difference >= 0 ? 'positive-text' : 'negative-text'}>{scenario.difference >= 0 ? 'Save ' : '+ '}{displayAmount(Math.abs(scenario.difference))}</small></div>) : <div className="empty-state"><Layers3 size={18} /><strong>No saved scenarios</strong><span>Calculate one to store it in BillWise.</span></div>}</div></section></div></>
 }
 
 type CopilotPriceContext = {
