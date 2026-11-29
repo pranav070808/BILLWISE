@@ -50,7 +50,7 @@ def suggest_fields(text: str, document_type: str) -> dict:
     # approximately equals quantity × unit price. Users must verify suggestions.
     money = r"(?:₹|\$|INR\s*)?([\d,]+(?:\.\d{1,2})?)"
     row_pattern = re.compile(
-        rf"^\s*(.{3,100}?)\s+(\d+(?:\.\d+)?)\s+{money}\s+{money}\s*$"
+        r"^\s*(.{3,100}?)\s+(\d+(?:\.\d+)?)\s+" + money + r"\s+" + money + r"\s*$"
     )
     for line in text.splitlines():
         match = row_pattern.match(line)
