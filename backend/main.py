@@ -11,6 +11,7 @@ from simulator import router as simulator_router
 from negotiation import router as negotiation_router
 from dashboard import router as dashboard_router
 from analytics import router as analytics_router
+from documents import router as documents_router
 
 
 init_database()
@@ -42,6 +43,7 @@ app.include_router(simulator_router)
 app.include_router(negotiation_router)
 app.include_router(dashboard_router)
 app.include_router(analytics_router)
+app.include_router(documents_router)
 
 
 @app.get("/")
