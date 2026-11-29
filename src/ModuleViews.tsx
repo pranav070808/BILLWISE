@@ -404,27 +404,54 @@ function LeakDetectorWorkspace({ onToast }: ModuleProps) {
 }
 
 function PriceMemoryWorkspace({ onToast }: ModuleProps) {
-  const items = uniqueValues(priceMemory.map((record) => record.item))
-  const [item, setItem] = useState(items[0])
+  type PriceRow = { item: string; supplier: string; date: string; price: number; source: string }
+  const [items, setItems] = useState<string[]>([])
+  const [item, setItem] = useState('')
   const [supplier, setSupplier] = useState('All suppliers')
-  const suppliersForItem = uniqueValues(priceMemory.filter((record) => record.item === item).map((record) => record.supplier))
-  const rows = priceMemory.filter((record) => record.item === item && (supplier === 'All suppliers' || record.supplier === supplier))
-  const maxPrice = Math.max(...rows.map((row) => row.price), 1)
-  const firstPrice = rows[0]?.price ?? 0
-  const lastPrice = rows[rows.length - 1]?.price ?? 0
+  const [rows, setRows] = useState<PriceRow[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    void billwiseApi.priceItems().then((values) => { const names = values.map((row) => row.item_name); setItems(names); setItem(names[0] ?? ''); setError('') }).catch((reason) => setError(errorMessage(reason))).finally(() => setLoading(false))
+  }, [])
+  useEffect(() => {
+    if (!item) { setRows([]); return }
+    setLoading(true)
+    void billwiseApi.priceHistory(item).then((result) => {
+      const history = result.history.map((row) => ({ item: String(row.item_name), supplier: String(row.supplier_name), date: String(row.quoted_at), price: Number(row.unit_price), source: `Quote #${row.quote_id}` })).reverse()
+      setRows(history); setError('')
+    }).catch((reason) => setError(errorMessage(reason))).finally(() => setLoading(false))
+  }, [item])
+  const suppliersForItem = uniqueValues(rows.map((record) => record.supplier))
+  const filteredRows = rows.filter((record) => supplier === 'All suppliers' || record.supplier === supplier)
+  const maxPrice = Math.max(...filteredRows.map((row) => row.price), 1)
+  const firstPrice = filteredRows[0]?.price ?? 0
+  const lastPrice = filteredRows[filteredRows.length - 1]?.price ?? 0
   const variation = firstPrice ? ((lastPrice - firstPrice) / firstPrice) * 100 : 0
-  return <><WorkspaceHeader eyebrow="Financial intelligence / historical pricing" title="Supplier price memory" description="Understand how an item’s price has changed across suppliers, quotations and purchases before negotiating again." action={<Button icon={<FileSearch size={16} />} onClick={() => onToast('Price evidence is ready to use in Negotiation Copilot.')}>Use in copilot</Button>} /><div className="memory-controls"><label>Item<SelectField label="Select item" value={item} onChange={(value) => { setItem(value); setSupplier('All suppliers') }} options={items} /></label><label>Supplier<SelectField label="Select supplier" value={supplier} onChange={setSupplier} options={['All suppliers', ...suppliersForItem]} /></label><span className="memory-filter-note"><History size={15} /> 8 historical records available</span></div><MetricTiles items={[{ label: 'Current price', value: displayAmount(lastPrice), meta: item, tone: 'blue' }, { label: 'Historical low', value: displayAmount(Math.min(...rows.map((row) => row.price))), meta: 'Lowest recorded' }, { label: 'Price variation', value: `${variation >= 0 ? '+' : ''}${variation.toFixed(1)}%`, meta: 'First to latest record', tone: variation > 10 ? 'amber' : 'green' }, { label: 'Suppliers compared', value: String(uniqueValues(rows.map((row) => row.supplier)).length).padStart(2, '0'), meta: 'In selected view' }]} /><div className="memory-layout"><section className="panel module-panel"><SectionHeading eyebrow="Price movement" title={`${item} over time`} detail="Historical unit price · INR" /><div className="price-chart">{rows.map((row) => <div className="price-bar-row" key={`${row.supplier}-${row.date}`}><span>{row.date}</span><div className="price-bar-track"><span style={{ width: `${(row.price / maxPrice) * 100}%` }} /></div><strong>{displayAmount(row.price)}</strong></div>)}</div><div className="price-chart-note"><ArrowUpRight size={15} /> Latest record is {displayAmount(lastPrice - firstPrice)} above the first record in this filtered view.</div></section><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Historical evidence" title="Price records" detail="Source and supplier context" /><button className="toolbar-filter" onClick={() => onToast('Price records are already filtered to the selected item.')}>Filtered view</button></div><DataTable headers={['Date', 'Supplier', 'Unit price', 'Source', 'Change']}>
-  {rows.map((row, index) => <tr key={`${row.supplier}-${row.date}`}><td>{row.date}</td><td><strong>{row.supplier}</strong></td><td><strong>{displayAmount(row.price)}</strong></td><td><StatusBadge tone="neutral">{row.source}</StatusBadge></td><td>{index === 0 ? 'Baseline' : `${row.price >= rows[index - 1].price ? '+' : ''}${(((row.price - rows[index - 1].price) / rows[index - 1].price) * 100).toFixed(1)}%`}</td></tr>)}
-  </DataTable></section></div></>
+  return <><WorkspaceHeader eyebrow="Financial intelligence / historical pricing" title="Supplier price memory" description="Review item prices from saved quotations in the backend." action={<Button icon={<FileSearch size={16} />} onClick={() => onToast('Use the saved price evidence in Negotiation Copilot.')}>Use in copilot</Button>} /><ModuleNotice tone={error ? 'warning' : 'success'}>{error || 'Price history is loaded from saved BillWise quote records.'}</ModuleNotice><div className="memory-controls"><label>Item<SelectField label="Select item" value={item} onChange={(value) => { setItem(value); setSupplier('All suppliers') }} options={items} /></label><label>Supplier<SelectField label="Select supplier" value={supplier} onChange={setSupplier} options={['All suppliers', ...suppliersForItem]} /></label><span className="memory-filter-note"><History size={15} /> {rows.length} saved price records</span></div><MetricTiles items={[{ label: 'Latest price', value: filteredRows.length ? displayAmount(lastPrice) : '—', meta: item || 'No saved item', tone: 'blue' }, { label: 'Historical low', value: filteredRows.length ? displayAmount(Math.min(...filteredRows.map((row) => row.price))) : '—', meta: 'Lowest saved quote' }, { label: 'Price variation', value: filteredRows.length ? `${variation >= 0 ? '+' : ''}${variation.toFixed(1)}%` : '—', meta: 'Oldest to latest', tone: variation > 10 ? 'amber' : 'green' }, { label: 'Suppliers compared', value: String(suppliersForItem.length).padStart(2, '0'), meta: 'Saved quote history' }]} /><div className="memory-layout"><section className="panel module-panel"><SectionHeading eyebrow="Price movement" title={item ? `${item} over time` : 'No tracked items'} detail="Historical unit price · backend quote records" /><div className="price-chart">{filteredRows.map((row, index) => <div className="price-bar-row" key={`${row.supplier}-${row.date}-${index}`}><span>{row.date.slice(0, 10)}</span><div className="price-bar-track"><span style={{ width: `${(row.price / maxPrice) * 100}%` }} /></div><strong>{displayAmount(row.price)}</strong></div>)}</div>{loading && <p>Loading price history…</p>}{!loading && !filteredRows.length && <div className="empty-state"><History size={18} /><strong>No price records yet</strong><span>Save supplier quotes to build price memory.</span></div>}</section><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Historical evidence" title="Price records" detail="Supplier context from saved quotes" /></div><DataTable headers={['Date', 'Supplier', 'Unit price', 'Source', 'Change']}>{filteredRows.map((row,index) => <tr key={`${row.supplier}-${row.date}-${index}`}><td>{row.date.slice(0,10)}</td><td><strong>{row.supplier}</strong></td><td><strong>{displayAmount(row.price)}</strong></td><td><StatusBadge tone="neutral">{row.source}</StatusBadge></td><td>{index === 0 ? 'Baseline' : `${row.price >= filteredRows[index - 1].price ? '+' : ''}${(((row.price - filteredRows[index - 1].price) / filteredRows[index - 1].price) * 100).toFixed(1)}%`}</td></tr>)}</DataTable></section></div></>
 }
 
 function TimeMachineWorkspace({ onToast }: ModuleProps) {
-  const [leftId, setLeftId] = useState(historicalInvoices[1].id)
-  const [rightId, setRightId] = useState(historicalInvoices[0].id)
-  const left = historicalInvoices.find((invoice) => invoice.id === leftId) ?? historicalInvoices[1]
-  const right = historicalInvoices.find((invoice) => invoice.id === rightId) ?? historicalInvoices[0]
-  const delta = right.total - left.total
-  return <><WorkspaceHeader eyebrow="Financial intelligence / historical exploration" title="Invoice time machine" description="Travel through previous invoices to understand recurring patterns, price changes and unusual movements." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={() => onToast('Historical comparison exported as a demo view.')}>Export comparison</Button>} /><MetricTiles items={[{ label: 'Invoices explored', value: '24', meta: 'Since Jun 2026' }, { label: 'Current supplier spend', value: '₹3.14L', meta: 'Last 30 days' }, { label: 'Largest change', value: '+28.4%', meta: 'Northstar Tech', tone: 'amber' }, { label: 'Historical flags', value: '06', meta: 'Requires context', tone: 'blue' }]} /><section className="panel module-panel"><div className="time-machine-controls"><div><Eyebrow>Compare two records</Eyebrow><h2>Old versus current invoice</h2><p>Choose any two historical records to see the movement.</p></div><div className="time-selects"><label>Earlier invoice<SelectField label="Earlier invoice" value={leftId} onChange={setLeftId} options={historicalInvoices.map((invoice) => invoice.id)} /></label><ArrowRight size={18} /><label>Current invoice<SelectField label="Current invoice" value={rightId} onChange={setRightId} options={historicalInvoices.map((invoice) => invoice.id)} /></label></div></div><div className="invoice-compare-cards"><HistoricalCard invoice={left} label="Earlier record" /><HistoricalCard invoice={right} label="Current record" current /><div className={cn('invoice-delta-card', delta >= 0 ? 'invoice-delta-card--up' : 'invoice-delta-card--down')}><span>{delta >= 0 ? 'Change in total' : 'Reduction in total'}</span><strong>{delta >= 0 ? '+' : ''}{displayAmount(delta)}</strong><small>{right.item} · {right.supplier}</small></div></div><div className="time-machine-note"><AlertTriangle size={16} /><span>This comparison surfaces a change, not a conclusion. Review the linked purchase order, delivery record and quotation before acting.</span></div></section><section className="panel module-panel"><SectionHeading eyebrow="Invoice timeline" title="Historical activity" detail="A visual record of changing purchase costs" /><div className="timeline">{historicalInvoices.map((invoice, index) => <button className="timeline-item" key={invoice.id} onClick={() => { setRightId(invoice.id); onToast(`${invoice.id} selected as the current comparison record.`) }}><span className="timeline-line" /><span className="timeline-dot" /><div><strong>{invoice.date}</strong><span>{invoice.id} · {invoice.supplier}</span></div><strong>{displayAmount(invoice.total)}</strong><StatusBadge tone={invoice.status === 'Matched' ? 'success' : 'warning'}>{invoice.status}</StatusBadge>{index < historicalInvoices.length - 1 && <small className="timeline-change">{invoice.change}</small>}</button>)}</div></section></>
+  const [invoices, setInvoices] = useState<ApiInvoice[]>([])
+  const [leftId, setLeftId] = useState<number | null>(null)
+  const [rightId, setRightId] = useState<number | null>(null)
+  const [events, setEvents] = useState<Array<{ event_type: string; description: string; event_date: string; record_id: number }>>([])
+  const [error, setError] = useState('')
+  useEffect(() => { void billwiseApi.invoices().then((rows) => { setInvoices(rows); setLeftId(rows[1]?.id ?? rows[0]?.id ?? null); setRightId(rows[0]?.id ?? null) }).catch((reason) => setError(errorMessage(reason))) }, [])
+  useEffect(() => {
+    if (rightId === null) { setEvents([]); return }
+    void billwiseApi.invoiceTimeline(rightId).then((result) => {
+      const record = result as { invoice?: { invoice_number: string; invoice_total: number; supplier_name: string }; findings?: ApiFinding[] }
+      const invoice = record.invoice
+      setEvents(invoice ? [{ event_type: 'Invoice verified', description: `${invoice.invoice_number} · ${invoice.supplier_name} · ${displayAmount(invoice.invoice_total)}`, event_date: '', record_id: rightId }, ...(record.findings ?? []).map((finding) => ({ event_type: finding.finding_type, description: finding.description, event_date: finding.created_at, record_id: finding.id }))] : [])
+      setError('')
+    }).catch((reason) => setError(errorMessage(reason)))
+  }, [rightId])
+  const left = invoices.find((row) => row.id === leftId)
+  const right = invoices.find((row) => row.id === rightId)
+  const delta = (right?.invoice_total ?? 0) - (left?.invoice_total ?? 0)
+  const options = invoices.map((row) => String(row.id))
+  return <><WorkspaceHeader eyebrow="Financial intelligence / historical exploration" title="Invoice time machine" description="Compare persisted invoices and inspect the selected invoice’s recorded findings." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={() => onToast('Use the browser print command to save this review as a PDF.')}>Export comparison</Button>} /><ModuleNotice tone={error ? 'warning' : 'info'}>{error || 'Invoice history and findings are loaded from BillWise.'}</ModuleNotice><MetricTiles items={[{ label: 'Invoices explored', value: String(invoices.length), meta: 'Saved backend invoices' }, { label: 'Current invoice total', value: right ? displayAmount(right.invoice_total) : '—', meta: right?.invoice_number ?? 'No invoice selected' }, { label: 'Change between records', value: left && right ? `${delta >= 0 ? '+' : ''}${displayAmount(delta)}` : '—', meta: 'Current minus earlier', tone: delta > 0 ? 'amber' : 'green' }, { label: 'Recorded findings', value: String(events.filter((event) => event.event_type !== 'Invoice verified').length), meta: 'For selected invoice', tone: 'blue' }]} /><section className="panel module-panel"><div className="time-machine-controls"><div><Eyebrow>Compare two saved records</Eyebrow><h2>Earlier versus current invoice</h2><p>Choose invoices returned by the backend.</p></div><div className="time-selects"><label>Earlier invoice<SelectField label="Earlier invoice" value={String(leftId ?? '')} onChange={(value) => setLeftId(Number(value))} options={options} /></label><ArrowRight size={18} /><label>Current invoice<SelectField label="Current invoice" value={String(rightId ?? '')} onChange={(value) => setRightId(Number(value))} options={options} /></label></div></div>{left && right ? <div className="invoice-compare-cards"><div className="historical-card"><div><Eyebrow>Earlier record</Eyebrow><strong>{left.invoice_number}</strong></div><span>{left.supplier_name}</span><strong className="historical-card__total">{displayAmount(left.invoice_total)}</strong><small>{left.status}</small></div><div className="historical-card historical-card--current"><div><Eyebrow>Current record</Eyebrow><strong>{right.invoice_number}</strong></div><span>{right.supplier_name}</span><strong className="historical-card__total">{displayAmount(right.invoice_total)}</strong><small>{right.status}</small></div><div className={cn('invoice-delta-card', delta >= 0 ? 'invoice-delta-card--up' : 'invoice-delta-card--down')}><span>{delta >= 0 ? 'Change in total' : 'Reduction in total'}</span><strong>{delta >= 0 ? '+' : ''}{displayAmount(delta)}</strong><small>{right.invoice_number}</small></div></div> : <div className="empty-state"><History size={18} /><strong>No invoice history yet</strong><span>Saved invoice verifications will appear here.</span></div>}<div className="timeline">{events.map((event,index) => <div className="timeline-item" key={`${event.record_id}-${index}`}><span className="timeline-dot" /><div><strong>{event.event_type}</strong><span>{event.description}</span></div><small>{event.event_date}</small></div>)}</div><div className="time-machine-note"><AlertTriangle size={16} /><span>This history shows recorded values and findings; review the original purchase documents before acting.</span></div></section></>
 }
 
 function HistoricalCard({ invoice, label, current = false }: { invoice: typeof historicalInvoices[number]; label: string; current?: boolean }) { return <div className={cn('historical-card', current && 'historical-card--current')}><div><Eyebrow>{label}</Eyebrow><strong>{invoice.id}</strong></div><span>{invoice.date}</span><span>{invoice.supplier}</span><strong className="historical-card__total">{displayAmount(invoice.total)}</strong><small>{invoice.item} · {invoice.status}</small></div> }
@@ -637,71 +664,66 @@ function suggestedCopilotTarget(context: CopilotPriceContext) {
 }
 
 function CopilotWorkspace({ onToast }: ModuleProps) {
-  const initialContext = getCopilotPriceContext('Vertex Office', 'Ergonomic chairs')
-  const [supplier, setSupplier] = useState('Vertex Office')
-  const [item, setItem] = useState('Ergonomic chairs')
-  const [target, setTarget] = useState(suggestedCopilotTarget(initialContext))
-  const [version, setVersion] = useState(1)
-  const context = getCopilotPriceContext(supplier, item)
-  const current = context.currentPrice ?? 0
-  const historical = context.historicalPrice ?? current
-  const gap = current - target
-  const competingQuote = context.competingQuote
-  const competingSentence = competingQuote
-    ? 'A competing quote from ' + competingQuote.supplier + ' is ' + displayAmount(competingQuote.unitPrice) + ' per unit.'
-    : 'We do not yet have another supplier quote for ' + item + '.'
-  const message = 'Hello ' + supplier + ' team,\n\nWe are ready to proceed with ' + item + ', subject to aligning the unit price to ₹' + target.toLocaleString('en-IN') +
-    '. The selected-item price history includes a reference near ₹' + historical.toLocaleString('en-IN') + '. ' + competingSentence +
-    '\n\nIf you can support this target for a quantity of ' + context.quantity + ', we can move the purchase decision forward promptly.\n\nRegards,\nArbor & Co. procurement team'
-
-  const updateSupplier = (nextSupplier: string) => {
-    setSupplier(nextSupplier)
-    setTarget(suggestedCopilotTarget(getCopilotPriceContext(nextSupplier, item)))
+  const [quotes, setQuotes] = useState<ApiQuote[]>([])
+  const [item, setItem] = useState('')
+  const [supplierId, setSupplierId] = useState<number | null>(null)
+  const [target, setTarget] = useState(0)
+  const [tone, setTone] = useState('Professional')
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [history, setHistory] = useState<Array<Record<string, unknown>>>([])
+  useEffect(() => {
+    void Promise.all([billwiseApi.quotes(), billwiseApi.negotiationDrafts()]).then(([rows,drafts]) => {
+      setQuotes(rows)
+      const firstItem = rows[0]?.items[0]?.item_name ?? ''
+      setItem(firstItem)
+      setSupplierId(rows[0]?.supplier_id ?? null)
+      const latest = drafts[0] as Record<string, unknown> | undefined
+      if (latest?.draft_message) setMessage(String(latest.draft_message))
+    }).catch((reason) => setError(errorMessage(reason)))
+  }, [])
+  const itemNames = uniqueValues(quotes.flatMap((quote) => quote.items.map((entry) => entry.item_name)))
+  const suppliersForItem = uniqueValues(quotes.filter((quote) => quote.items.some((entry) => entry.item_name === item)).map((quote) => quote.supplier_name))
+  const selectedQuote = quotes.find((quote) => quote.supplier_id === supplierId && quote.items.some((entry) => entry.item_name === item))
+  const itemQuote = selectedQuote?.items.find((entry) => entry.item_name === item)
+  const competing = quotes.filter((quote) => quote.supplier_id !== supplierId && quote.items.some((entry) => entry.item_name === item)).sort((a,b) => (a.items.find((entry) => entry.item_name === item)?.unit_price ?? 0) - (b.items.find((entry) => entry.item_name === item)?.unit_price ?? 0))[0]
+  const competingItem = competing?.items.find((entry) => entry.item_name === item)
+  useEffect(() => {
+    if (!item) return
+    void billwiseApi.priceHistory(item).then((result) => setHistory(result.history)).catch(() => setHistory([]))
+  }, [item])
+  const historicalLow = history.length ? Math.min(...history.map((row) => Number(row.unit_price))) : itemQuote?.unit_price ?? 0
+  const current = itemQuote?.unit_price ?? 0
+  const suggested = competingItem?.unit_price ?? historicalLow
+  useEffect(() => { if (!target && suggested) setTarget(suggested) }, [suggested, target])
+  const updateItem = (next: string) => {
+    setItem(next)
+    const nextQuote = quotes.find((quote) => quote.items.some((entry) => entry.item_name === next))
+    setSupplierId(nextQuote?.supplier_id ?? null)
+    setTarget(0); setMessage('')
   }
-  const updateItem = (nextItem: string) => {
-    const availableSuppliers = copilotSuppliersForItem(nextItem)
-    const nextSupplier = availableSuppliers.includes(supplier) ? supplier : availableSuppliers[0] ?? supplier
-    setItem(nextItem)
-    setSupplier(nextSupplier)
-    setTarget(suggestedCopilotTarget(getCopilotPriceContext(nextSupplier, nextItem)))
+  const updateSupplier = (name: string) => {
+    const next = quotes.find((quote) => quote.supplier_name === name && quote.items.some((entry) => entry.item_name === item))
+    setSupplierId(next?.supplier_id ?? null); setTarget(0); setMessage('')
+  }
+  const createDraft = async () => {
+    if (!selectedQuote || !item) { setError('Save a supplier quote for this item before drafting a negotiation.'); return }
+    setSaving(true)
+    try {
+      const draft = await billwiseApi.createNegotiationDraft({ supplier_id: selectedQuote.supplier_id, item_name: item, tone, target_price: target || null })
+      setMessage(String(draft.draft_message ?? ''))
+      setError('')
+      onToast('Rule-based negotiation draft saved using BillWise price evidence.')
+    } catch (reason) { setError(errorMessage(reason)) }
+    finally { setSaving(false) }
   }
   const copyMessage = async () => {
-    try {
-      await navigator.clipboard.writeText(message)
-      onToast('Simulated negotiation message copied to clipboard.')
-    } catch {
-      onToast('Copy is unavailable in this browser; the message remains editable below.')
-    }
+    if (!message) { onToast('Create a saved evidence-based draft first.'); return }
+    try { await navigator.clipboard.writeText(message); onToast('Saved negotiation draft copied to clipboard.') }
+    catch { onToast('Copy is unavailable in this browser; the draft remains visible.') }
   }
-
-  return <>
-    <WorkspaceHeader eyebrow="Financial intelligence / simulated AI" title="AI negotiation copilot" description="Use price evidence for the selected supplier and item to prepare a grounded negotiation plan." action={<Button icon={<Copy size={15} />} onClick={copyMessage}>Copy message</Button>} />
-    <ModuleNotice tone="info">Demo-generated recommendation · no real AI service is connected and no supplier message has been sent.</ModuleNotice>
-    <div className="copilot-controls">
-      <label>Supplier<SelectField label="Supplier" value={supplier} onChange={updateSupplier} options={copilotSuppliersForItem(item)} /></label>
-      <label>Item<SelectField label="Item" value={item} onChange={updateItem} options={copilotItems} /></label>
-      <label>Editable target price<input type="number" min="0" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label>
-      <Button variant="secondary" onClick={() => setVersion((currentVersion) => currentVersion + 1)} icon={<Sparkles size={15} />}>Regenerate demo</Button>
-    </div>
-    <div className="copilot-grid">
-      <section className="panel module-panel">
-        <div className="copilot-heading"><div className="copilot-orb"><Sparkles size={19} /></div><div><Eyebrow>Demo-generated analysis · v{version}</Eyebrow><h2>Negotiation position</h2><p>Evidence is filtered to {item} and {supplier}.</p></div></div>
-        <div className="copilot-evidence">
-          <CopilotEvidence label="Latest selected-supplier price" value={context.currentPrice === null ? 'Unavailable' : displayAmount(context.currentPrice)} note={context.currentSource + ' · ' + item} />
-          <CopilotEvidence label="Item history reference" value={context.historicalPrice === null ? 'Unavailable' : displayAmount(context.historicalPrice)} note={context.historicalSource + ' · ' + item} />
-          <CopilotEvidence label="Competing supplier quote" value={competingQuote ? displayAmount(competingQuote.unitPrice) : 'Unavailable'} note={competingQuote ? competingQuote.supplier + ' · ' + item + ' · unit price' : 'No other supplier quote for ' + item} />
-          <CopilotEvidence label="Suggested target" value={displayAmount(target)} note={gap >= 0 ? displayAmount(gap) + ' below current price' : displayAmount(Math.abs(gap)) + ' above current price'} highlight />
-        </div>
-        <div className="copilot-reasoning"><Eyebrow>Negotiation reasoning</Eyebrow><p>A target of {displayAmount(target)} is {gap >= 0 ? (current ? ((gap / current) * 100).toFixed(1) + '% below the current selected-supplier price' : 'below the selected-supplier price') : 'above the current selected-supplier price'}, grounded in recorded prices for {item}.</p></div>
-        <div className="talking-points"><Eyebrow>Suggested talking points</Eyebrow><ul><li>Reference the {context.quantity}-unit purchase and selected-item price history.</li><li>Use the historical price as a credible anchor, not a threat.</li><li>Offer faster decision timing in exchange for the target price.</li></ul></div>
-      </section>
-      <section className="panel module-panel message-panel">
-        <div className="panel__header"><SectionHeading eyebrow="Supplier outreach draft" title="Professional message" detail="Editable demo output · not sent" /><Button variant="soft" size="sm" icon={<Copy size={14} />} onClick={copyMessage}>Copy</Button></div>
-        <textarea className="copilot-message" value={message} readOnly />
-        <div className="message-footer"><span><LockKeyhole size={13} /> Draft only</span><button onClick={() => onToast('The draft remains local and has not been sent.')}>Why this is simulated <ArrowRight size={13} /></button></div>
-      </section>
-    </div>
-  </>
+  return <><WorkspaceHeader eyebrow="Financial intelligence / negotiation" title="AI negotiation copilot" description="Create a saved, rule-based draft grounded in supplier quotes and price history." action={<Button icon={<Copy size={15} />} onClick={() => { void copyMessage() }}>Copy message</Button>} /><ModuleNotice tone={error ? 'warning' : 'info'}>{error || 'Draft generation uses deterministic backend evidence. It does not call an AI service or send messages.'}</ModuleNotice><div className="copilot-controls"><label>Supplier<SelectField label="Supplier" value={selectedQuote?.supplier_name ?? ''} onChange={updateSupplier} options={suppliersForItem} /></label><label>Item<SelectField label="Item" value={item} onChange={updateItem} options={itemNames} /></label><label>Target unit price<input type="number" min="0" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label><label>Tone<SelectField label="Tone" value={tone} onChange={setTone} options={['Professional','Friendly','Firm']} /></label><Button variant="secondary" disabled={saving || !selectedQuote} onClick={() => { void createDraft() }} icon={<Sparkles size={15} />}>{saving ? 'Preparing…' : 'Create saved draft'}</Button></div><div className="copilot-grid"><section className="panel module-panel"><div className="copilot-heading"><div className="copilot-orb"><Sparkles size={19} /></div><div><Eyebrow>Saved price evidence</Eyebrow><h2>Negotiation position</h2><p>Evidence is selected for {item || 'the selected item'} and {selectedQuote?.supplier_name ?? 'the selected supplier'}.</p></div></div><div className="copilot-evidence"><CopilotEvidence label="Current selected supplier quote" value={itemQuote ? displayAmount(current) : 'Unavailable'} note={itemQuote ? `Quote #${selectedQuote?.id} · ${item}` : 'No saved quote for selected supplier'} /><CopilotEvidence label="Historical low" value={history.length ? displayAmount(historicalLow) : 'Unavailable'} note={history.length ? `${history.length} saved quote record(s)` : 'No earlier saved quote'} /><CopilotEvidence label="Best competing quote" value={competingItem ? displayAmount(competingItem.unit_price) : 'Unavailable'} note={competingItem ? `${competing?.supplier_name} · ${item}` : 'No competing supplier quote'} /><CopilotEvidence label="Negotiation target" value={target ? displayAmount(target) : '—'} note="Editable target submitted to backend" highlight /></div><div className="talking-points"><Eyebrow>Evidence note</Eyebrow><p>The backend creates a rule-based draft from saved quotes. Validate the terms before sending it yourself.</p></div></section><section className="panel module-panel message-panel"><div className="panel__header"><SectionHeading eyebrow="Saved supplier outreach draft" title="Negotiation message" detail="Editable only after backend draft creation · not sent" /></div><textarea className="copilot-message" value={message} readOnly placeholder="Create a saved draft to see the backend generated message." /><div className="message-footer"><span><LockKeyhole size={13} /> Draft only</span><button onClick={() => onToast('The backend only stores the draft. It never contacts the supplier.')}>Why this is simulated <ArrowRight size={13} /></button></div></section></div></>
 }
 
 function CopilotEvidence({ label, value, note, highlight = false }: { label: string; value: string; note: string; highlight?: boolean }) { return <div className={cn('copilot-evidence-item', highlight && 'copilot-evidence-item--highlight')}><span>{label}</span><strong>{value}</strong><small>{note}</small></div> }
