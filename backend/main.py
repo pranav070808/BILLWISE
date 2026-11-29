@@ -1,3 +1,4 @@
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from database import init_database
@@ -10,6 +11,8 @@ from timeline import router as timeline_router
 from simulator import router as simulator_router
 from negotiation import router as negotiation_router
 from dashboard import router as dashboard_router
+load_dotenv()
+
 from analytics import router as analytics_router
 from documents import router as documents_router
 
