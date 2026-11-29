@@ -57,11 +57,10 @@ const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').repla
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
+  const headers = new Headers(init?.headers)
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   try {
-    response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      headers: { 'Content-Type': 'application/json', ...init?.headers },
-    })
+    response = await fetch(`${API_BASE}${path}`, { ...init, headers })
   } catch {
     throw new Error('Cannot reach BillWise API. Start the backend at http://127.0.0.1:8000 and try again.')
   }
