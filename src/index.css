@@ -836,3 +836,27 @@ h1, h2, h3, p { margin: 0; }
   .sidebar--open { transform: translateX(0); }
 }
 .brand-logo { display: block; width: 136px; height: auto; border-radius: 3px; }
+
+
+.document-extraction {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 16px;
+  border: 1px solid #d9d6cc;
+  border-radius: 12px;
+  background: #fbfaf7;
+  color: #263446;
+}
+.document-extraction > p { margin: 0; }
+.document-extraction summary { cursor: pointer; font-weight: 600; }
+.document-extraction__text {
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f0eee8;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}

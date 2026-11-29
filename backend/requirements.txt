@@ -1,2 +1,6 @@
 fastapi[standard]
 pytest
+pypdf>=5.0
+Pillow>=10.0
+pytesseract>=0.3.13
+python-dotenv>=1.0
