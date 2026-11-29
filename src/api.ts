@@ -2,6 +2,7 @@ export type ApiQuoteItem = { item_name: string; quantity: number; unit_price: nu
 export type ApiQuote = {
   id: number
   purchase_request_id: number
+  supplier_id: number
   supplier_name: string
   items: ApiQuoteItem[]
   items_subtotal: number
@@ -95,9 +96,9 @@ export const billwiseApi = {
   findings: () => request<ApiFinding[]>('/api/leaks/findings'),
   leakSummary: () => request<{ open_findings: number; money_at_risk: number; resolved_findings: number; resolved_impact: number }>('/api/leaks/summary'),
   resolveFinding: (id: number) => request<{ id: number; status: string }>(`/api/leaks/findings/${id}/resolve`, { method: 'PATCH' }),
-  priceItems: () => request<string[]>('/api/price-memory/items'),
-  priceHistory: (item: string) => request<Array<Record<string, unknown>>>(`/api/price-memory/history?item_name=${encodeURIComponent(item)}`),
-  priceComparison: (item: string) => request<Record<string, unknown>>(`/api/price-memory/comparison?item_name=${encodeURIComponent(item)}`),
+  priceItems: () => request<Array<{ item_name: string }>>('/api/price-memory/items'),
+  priceHistory: (item: string) => request<{ item_name: string; price_count: number; history: Array<Record<string, unknown>>; lowest_historical_unit_price: number | null }>(`/api/price-memory/history?item_name=${encodeURIComponent(item)}`),
+  priceComparison: (item: string) => request<{ item_name: string; supplier_count: number; best_current_price: number | null; suppliers: Array<Record<string, unknown>> }>(`/api/price-memory/comparison?item_name=${encodeURIComponent(item)}`),
   purchaseTimeline: (id: number) => request<Array<Record<string, unknown>>>(`/api/timeline/purchase-requests/${id}`),
   invoiceTimeline: (id: number) => request<Array<Record<string, unknown>>>(`/api/timeline/invoices/${id}`),
   runSimulation: (body: unknown) => request<Record<string, unknown>>('/api/simulator/run', json('POST', body)),
