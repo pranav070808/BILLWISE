@@ -16,6 +16,7 @@ def quote_response(connection, quote_id: int) -> dict:
         SELECT
             q.id,
             q.purchase_request_id,
+            q.created_at,
             q.shipping_cost,
             q.tax_amount,
             q.discount_amount,
@@ -53,6 +54,7 @@ def quote_response(connection, quote_id: int) -> dict:
     return {
         "id": quote["id"],
         "purchase_request_id": quote["purchase_request_id"],
+        "created_at": quote["created_at"],
         "supplier_id": quote["supplier_id"],
         "supplier_name": quote["supplier_name"],
         "items": items,

@@ -2,6 +2,7 @@ export type ApiQuoteItem = { item_name: string; quantity: number; unit_price: nu
 export type ApiQuote = {
   id: number
   purchase_request_id: number
+  created_at: string
   supplier_id: number
   supplier_name: string
   items: ApiQuoteItem[]
@@ -63,6 +64,23 @@ export type DashboardSummary = {
   money_at_risk: number
 }
 
+export type BusinessAnalytics = {
+  summary: {
+    total_quotes: number
+    suppliers_tracked: number
+    purchase_decisions: number
+    selected_spend: number
+    quote_comparison_savings: number
+    total_invoices: number
+    pending_invoices: number
+    open_findings: number
+    money_at_risk: number
+  }
+  monthly_spend: Array<{ month: string; purchase_count: number; selected_spend: number; quote_comparison_savings: number }>
+  suppliers: Array<{ supplier_id: number; supplier_name: string; quote_count: number; decision_count: number; selected_spend: number; invoice_count: number; open_findings: number; latest_quote_at: string | null }>
+  savings_history: Array<{ id: number; purchase_request_id: number; purchase_title: string; supplier_name: string; selected_total: number; quote_comparison_savings: number; created_at: string }>
+}
+
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -93,6 +111,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 export const billwiseApi = {
   health: () => request<{ status: string; service: string }>('/api/health'),
   dashboard: () => request<DashboardSummary>('/api/dashboard/summary'),
+  analytics: () => request<BusinessAnalytics>('/api/analytics/summary'),
   activity: () => request<Array<{ event_type: string; description: string; event_date: string; record_id: number }>>('/api/dashboard/recent-activity'),
   quotes: () => request<ApiQuote[]>('/api/quotes'),
   purchaseRequests: () => request<PurchaseRequest[]>('/api/quotes/purchase-requests'),

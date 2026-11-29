@@ -33,7 +33,7 @@ import {
 } from 'lucide-react'
 import { Button, Eyebrow, Modal, Notice, SectionHeading, SelectField, StatusBadge, TinyLegend, cn } from './components'
 import { formatCompactCurrency, formatCurrency, savingsTrend } from './data'
-import { billwiseApi, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiInvoiceTimeline, type ApiQuote, type PurchaseRequest } from './api'
+import { billwiseApi, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiInvoiceTimeline, type ApiQuote, type BusinessAnalytics, type PurchaseRequest } from './api'
 import { createQuoteId, displayAmount, historicalInvoices, invoiceRecords, leakRecords, lineTotal, priceMemory, quoteRecords, quoteTotal, uniqueValues, type InvoiceRecord, type QuoteRecord } from './moduleData'
 
 type Toast = (message: string) => void
@@ -82,7 +82,7 @@ export function ModuleView({ path, onToast }: { path: string; onToast: Toast }) 
   return <SettingsWorkspace path={path} onToast={onToast} />
 }
 
-function WorkspaceHeader({ eyebrow, title, description, action, badge = 'Frontend demo' }: { eyebrow: string; title: string; description: string; action?: ReactNode; badge?: string }) {
+function WorkspaceHeader({ eyebrow, title, description, action, badge = 'API records' }: { eyebrow: string; title: string; description: string; action?: ReactNode; badge?: string }) {
   return <section className="module-header"><div><div className="module-header__eyebrow"><Eyebrow>{eyebrow}</Eyebrow><span className="sample-pill">{badge}</span></div><h1>{title}</h1><p>{description}</p></div>{action}</section>
 }
 
@@ -253,11 +253,73 @@ function DecisionWorkspace({ onToast }: ModuleProps) {
 function WorkflowStep({ index, title, status, active }: { index: string; title: string; status: string; active?: boolean }) { return <div className={cn('workflow-step', active && 'workflow-step--active')}><span>{index}</span><div><strong>{title}</strong><small>{status}</small></div><ChevronDown size={15} /></div> }
 
 function PurchaseHistoryWorkspace({ onToast }: ModuleProps) {
+  type HistoryRow = { key: string; reference: string; supplier: string; item: string; date: string; total: number; recordType: string; status: string; comparison: number }
+  const [quotes, setQuotes] = useState<ApiQuote[]>([])
+  const [decisions, setDecisions] = useState<ApiDecision[]>([])
+  const [invoices, setInvoices] = useState<ApiInvoice[]>([])
   const [search, setSearch] = useState('')
-  const records = [...historicalInvoices, ...quoteRecords.map((quote) => ({ id: quote.id, supplier: quote.supplier, date: quote.date, total: quoteTotal(quote), status: 'Quotation', change: 'New', item: quote.item }))].filter((record) => `${record.id} ${record.supplier} ${record.item}`.toLowerCase().includes(search.toLowerCase()))
-  return <><WorkspaceHeader eyebrow="Procurement hub / history" title="Purchase history" description="Trace how purchasing decisions, quotations and invoices have moved through the business over time." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={() => onToast('Purchase history export prepared as a frontend demo.')}>Export history</Button>} /><MetricTiles items={[{ label: 'Tracked purchases', value: '24', meta: 'Across 6 suppliers' }, { label: 'Average order value', value: '₹38,420', meta: 'Before tax' }, { label: 'Most purchased item', value: 'Chairs', meta: '18 units' }, { label: 'Records with context', value: '94%', meta: 'PO or quote linked', tone: 'green' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Chronology" title="Purchasing record" detail="Quotes and invoices in one timeline" /><button className="toolbar-filter" onClick={() => onToast('Date filters are available in the full history workflow.')}>Date range <ChevronDown size={14} /></button></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Date', 'Amount', 'Record type', 'Change']}>
-    {records.map((record) => <tr key={record.id}><td><strong>{record.id}</strong></td><td><strong>{record.supplier}</strong><small>{record.item}</small></td><td>{record.date}</td><td><strong>{displayAmount(record.total)}</strong></td><td><StatusBadge tone={record.status === 'Mismatch' ? 'warning' : 'neutral'}>{record.status}</StatusBadge></td><td>{record.change}</td></tr>)}
-  </DataTable></section></>
+  const [kind, setKind] = useState('All records')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    void Promise.all([billwiseApi.quotes(), billwiseApi.decisions(), billwiseApi.invoices()])
+      .then(([quoteRows, decisionRows, invoiceRows]) => { setQuotes(quoteRows); setDecisions(decisionRows); setInvoices(invoiceRows); setError('') })
+      .catch((reason) => setError(errorMessage(reason)))
+      .finally(() => setLoading(false))
+  }, [])
+  const quoteRows: HistoryRow[] = quotes.map((quote) => ({
+    key: 'quote-' + quote.id,
+    reference: 'Quote #' + quote.id,
+    supplier: quote.supplier_name,
+    item: quote.items.map((item) => item.item_name).join(', '),
+    date: quote.created_at,
+    total: quote.normalized_total,
+    recordType: 'Supplier quote',
+    status: quote.status,
+    comparison: 0,
+  }))
+  const decisionRows: HistoryRow[] = decisions.map((decision) => {
+    const quote = quotes.find((row) => row.id === decision.selected_quote_id)
+    return {
+      key: 'decision-' + decision.id,
+      reference: 'Decision #' + decision.id,
+      supplier: decision.supplier_name,
+      item: quote?.items.map((item) => item.item_name).join(', ') ?? 'Purchase decision',
+      date: decision.created_at,
+      total: decision.selected_total,
+      recordType: 'Purchase decision',
+      status: 'Recorded',
+      comparison: decision.evidenced_savings,
+    }
+  })
+  const invoiceRows: HistoryRow[] = invoices.map((invoice) => ({
+    key: 'invoice-' + invoice.id,
+    reference: invoice.invoice_number,
+    supplier: invoice.supplier_name,
+    item: 'Invoice verification',
+    date: invoice.created_at,
+    total: invoice.invoice_total,
+    recordType: 'Invoice',
+    status: invoice.status,
+    comparison: 0,
+  }))
+  const allRows = [...quoteRows, ...decisionRows, ...invoiceRows].sort((a, b) => b.date.localeCompare(a.date))
+  const rows = allRows.filter((row) => (kind === 'All records' || row.recordType === kind) && (row.reference + ' ' + row.supplier + ' ' + row.item).toLowerCase().includes(search.toLowerCase()))
+  const spend = decisions.reduce((total, row) => total + row.selected_total, 0)
+  const exportHistory = () => { window.print(); onToast('Print dialog opened. Choose Save as PDF to export purchase history.') }
+  return <>
+    <WorkspaceHeader eyebrow="Procurement hub / history" title="Purchase history" description="Browse the quotes, saved purchase choices and invoice checks recorded in BillWise." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={exportHistory}>Print history</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{error || (loading ? 'Loading saved purchase records…' : 'This history is assembled from persisted backend records.')}</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Supplier quotes', value: String(quotes.length), meta: 'Saved records' },
+      { label: 'Purchase decisions', value: String(decisions.length), meta: 'Recorded choices', tone: 'blue' },
+      { label: 'Selected purchase spend', value: displayAmount(spend), meta: 'Recorded decisions' },
+      { label: 'Invoices checked', value: String(invoices.length), meta: 'Saved verifications', tone: 'green' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Chronology" title="Purchasing record" detail="Quotes, decisions and invoice verifications" /><SelectField label="Record type" value={kind} onChange={setKind} options={['All records', 'Supplier quote', 'Purchase decision', 'Invoice']} /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Date', 'Amount', 'Record type', 'Status']} empty={loading ? 'Loading purchase history…' : 'No records match. Save a quote to start the history.'}>
+      {rows.map((row) => <tr key={row.key}><td><strong>{row.reference}</strong>{row.comparison > 0 && <small>Quote comparison difference {displayAmount(row.comparison)}</small>}</td><td><strong>{row.supplier}</strong><small>{row.item}</small></td><td>{row.date}</td><td><strong>{displayAmount(row.total)}</strong></td><td>{row.recordType}</td><td><StatusBadge tone={row.status === 'Matched' || row.status === 'Recorded' ? 'success' : row.status === 'Pending Review' ? 'warning' : 'neutral'}>{row.status}</StatusBadge></td></tr>)}
+    </DataTable></section>
+  </>
 }
 
 function InvoiceManagementWorkspace({ path, onToast }: { path: string } & ModuleProps) {
@@ -371,9 +433,42 @@ function VerificationWorkspace({ onToast }: ModuleProps) {
 
 function EvidencePanel({ mismatches, reviewReasons, onToast }: { mismatches: Array<{ label: string; expected: string; actual: string; difference: string; status: string }>; reviewReasons: string[]; onToast: Toast }) { const hasReviewConditions = mismatches.length > 0 || reviewReasons.length > 0; return <div className="evidence-panel"><div className="evidence-summary"><ShieldAlert size={18} /><div><strong>{hasReviewConditions ? 'Review condition identified' : 'No corrective action required'}</strong><span>{hasReviewConditions ? 'Review the highlighted discrepancies and supporting signals before approving this invoice.' : 'The sample invoice can move forward in the workflow.'}</span></div></div>{hasReviewConditions ? <div className="evidence-findings">{mismatches.map((row) => <div className="evidence-finding" key={row.label}><div><strong>{row.label}</strong><span>Expected {row.expected} · actual {row.actual} · difference {row.difference}</span></div><StatusBadge tone="warning">Investigate</StatusBadge></div>)}{reviewReasons.map((reason) => <div className="evidence-finding" key={reason}><div><strong>Additional review signal</strong><span>{reason} linked to this invoice; compare the supporting delivery records before approval.</span></div><StatusBadge tone="warning">Investigate</StatusBadge></div>)}</div> : <div className="empty-state"><Check size={20} /><strong>Supporting values are aligned</strong><span>Evidence panel is intentionally quiet when no discrepancy is detected.</span></div>}<Button onClick={() => onToast(hasReviewConditions ? 'Review action recorded in the demo session.' : 'Invoice marked ready for approval in the demo session.')}>{hasReviewConditions ? 'Record corrective action' : 'Mark ready for approval'}</Button></div> }
 
-function VerificationHistoryWorkspace({ onToast }: ModuleProps) { const [search, setSearch] = useState(''); const [filter, setFilter] = useState('All statuses'); const records = invoiceRecords.filter((invoice) => { const status = verificationStatusFor(invoice); const matchesSearch = `${invoice.id} ${invoice.supplier} ${invoice.po}`.toLowerCase().includes(search.toLowerCase()); return matchesSearch && (filter === 'All statuses' || status === filter) }); return <><WorkspaceHeader eyebrow="Invoice intelligence / audit trail" title="Verification history" description="Review previous invoice checks, discrepancy outcomes and the evidence behind each decision." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={() => onToast('Verification history export prepared as a demo.')}>Export history</Button>} /><MetricTiles items={[{ label: 'Checks completed', value: '42', meta: 'This quarter' }, { label: 'Matched', value: '31', meta: '74% of checks', tone: 'green' }, { label: 'Pending review', value: '08', meta: 'Needs attention', tone: 'amber' }, { label: 'Value protected', value: '₹56,000', meta: 'Verified savings', tone: 'blue' }]} /><section className="panel module-panel"><Toolbar search={search} onSearch={setSearch} filters={['All statuses', 'Matched', 'Mismatch', 'Pending Review']} filterLabel={filter} onFilter={setFilter} /><DataTable headers={['Invoice', 'Supplier', 'Checked', 'Result', 'Discrepancy', 'Reviewer action']}>
-  {records.map((invoice) => { const status = verificationStatusFor(invoice); const discrepancies = buildVerificationRows(invoice).filter((row) => row.status !== 'Matched').map((row) => row.label); const reviewReasons = reviewReasonsFor(invoice); const reviewSummary = [...discrepancies, ...reviewReasons].join(' / ') || 'None detected'; return <tr key={invoice.id}><td><strong>{invoice.id}</strong><small>{invoice.po}</small></td><td>{invoice.supplier}</td><td>{invoice.date}</td><td><StatusBadge tone={status === 'Matched' ? 'success' : status === 'Mismatch' ? 'critical' : 'warning'}>{status}</StatusBadge></td><td>{reviewSummary}</td><td><button className="table-action" onClick={() => onToast(`${invoice.id} detail opened in the demo verification workspace.`)}>Open detail <ArrowRight size={13} /></button></td></tr> })}
-  </DataTable></section></> }
+function VerificationHistoryWorkspace({ onToast }: ModuleProps) {
+  const [invoices, setInvoices] = useState<ApiInvoice[]>([])
+  const [findings, setFindings] = useState<ApiFinding[]>([])
+  const [summary, setSummary] = useState<{ open_findings: number; money_at_risk: number; resolved_findings: number; resolved_impact: number } | null>(null)
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('All statuses')
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    void Promise.all([billwiseApi.invoices(), billwiseApi.findings(), billwiseApi.leakSummary()])
+      .then(([invoiceRows, findingRows, totals]) => {
+        setInvoices(invoiceRows); setFindings(findingRows); setSummary(totals)
+        setSelectedId(invoiceRows[0]?.id ?? null); setError('')
+      })
+      .catch((reason) => setError(errorMessage(reason)))
+      .finally(() => setLoading(false))
+  }, [])
+  const filtered = invoices.filter((invoice) => (filter === 'All statuses' || invoice.status === filter) && (invoice.invoice_number + ' ' + invoice.supplier_name).toLowerCase().includes(search.toLowerCase()))
+  const selected = invoices.find((invoice) => invoice.id === selectedId)
+  const selectedFindings = findings.filter((finding) => finding.invoice_id === selectedId)
+  const printHistory = () => { window.print(); onToast('Print dialog opened. Choose Save as PDF to export verification history.') }
+  return <>
+    <WorkspaceHeader eyebrow="Invoice intelligence / audit trail" title="Verification history" description="Review actual invoice checks and the backend findings recorded for each invoice." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={printHistory}>Print history</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{error || (loading ? 'Loading saved invoice checks…' : 'Verification history comes from persisted invoice and finding records.')}</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Checks completed', value: String(invoices.length), meta: 'Saved invoices' },
+      { label: 'Matched invoices', value: String(invoices.filter((invoice) => invoice.status === 'Matched').length), meta: 'No discrepancy findings', tone: 'green' },
+      { label: 'Pending review', value: String(invoices.filter((invoice) => invoice.status === 'Pending Review').length), meta: 'Requires review', tone: 'amber' },
+      { label: 'Open discrepancy exposure', value: displayAmount(summary?.money_at_risk ?? 0), meta: String(summary?.open_findings ?? 0) + ' open findings' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Verification records" title="Invoice checks" detail="Select a record to inspect its finding evidence." /><SelectField label="Invoice result filter" value={filter} onChange={setFilter} options={['All statuses', 'Matched', 'Pending Review']} /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Invoice', 'Supplier', 'Checked', 'Result', 'Findings', 'Review']} empty={loading ? 'Loading verification history…' : 'No saved invoice checks yet.'}>
+      {filtered.map((invoice) => { const count = findings.filter((finding) => finding.invoice_id === invoice.id).length; return <tr key={invoice.id}><td><strong>{invoice.invoice_number}</strong></td><td>{invoice.supplier_name}</td><td>{invoice.created_at}</td><td><StatusBadge tone={invoice.status === 'Matched' ? 'success' : 'warning'}>{invoice.status}</StatusBadge></td><td>{count}</td><td><button className="table-action" onClick={() => setSelectedId(selectedId === invoice.id ? null : invoice.id)}>{selectedId === invoice.id ? 'Hide evidence' : 'View evidence'} <ArrowRight size={13} /></button></td></tr> })}
+    </DataTable>{selected && <div className="investigation-block"><Eyebrow>{selected.invoice_number} · {selected.supplier_name}</Eyebrow><h3>Recorded findings</h3>{selectedFindings.length ? <DataTable headers={['Finding', 'Severity', 'Evidence', 'Impact', 'Status']}>{selectedFindings.map((finding) => <tr key={finding.id}><td>{finding.finding_type}</td><td>{finding.severity}</td><td>{finding.description}</td><td>{displayAmount(finding.financial_impact)}</td><td>{finding.status}</td></tr>)}</DataTable> : <p>No discrepancy findings were returned for this invoice.</p>}</div>}</section>
+  </>
+}
 
 function LeakDetectorWorkspace({ onToast }: ModuleProps) {
   const [findings, setFindings] = useState<Array<ApiFinding & { invoice_id: number; invoice_number: string; supplier_name: string }>>([])
@@ -691,37 +786,121 @@ function CopilotWorkspace({ onToast }: ModuleProps) {
 function CopilotEvidence({ label, value, note, highlight = false }: { label: string; value: string; note: string; highlight?: boolean }) { return <div className={cn('copilot-evidence-item', highlight && 'copilot-evidence-item--highlight')}><span>{label}</span><strong>{value}</strong><small>{note}</small></div> }
 
 function InsightsWorkspace({ path, onToast }: { path: string } & ModuleProps) {
-  const pages: Record<string, { eyebrow: string; title: string; description: string }> = {
-    '/insights/reports': { eyebrow: 'Business insights / financial reports', title: 'Financial reports', description: 'Prepare a concise review pack from the procurement and savings records in this demo workspace.' },
-    '/insights/analytics': { eyebrow: 'Business insights / procurement analytics', title: 'Procurement analytics', description: 'Explore purchasing patterns, supplier concentration and monthly movement.' },
-    '/insights/savings': { eyebrow: 'Business insights / value captured', title: 'Savings history', description: 'Separate opportunity scope from verified value and follow the capture trend over time.' },
-    '/insights/suppliers': { eyebrow: 'Business insights / supplier intelligence', title: 'Supplier insights', description: 'Review partner concentration, delivery context and the signals worth revisiting.' },
+  const [data, setData] = useState<BusinessAnalytics | null>(null)
+  const [period, setPeriod] = useState('Last 6 months')
+  const [search, setSearch] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    void billwiseApi.analytics()
+      .then((result) => { setData(result); setError('') })
+      .catch((reason) => setError(errorMessage(reason)))
+      .finally(() => setLoading(false))
+  }, [])
+  const pageInfo: Record<string, { eyebrow: string; title: string; description: string }> = {
+    '/insights/reports': { eyebrow: 'Business insights / financial reports', title: 'Financial reports', description: 'Review actual quotes, recorded decisions, invoices and discrepancy findings.' },
+    '/insights/analytics': { eyebrow: 'Business insights / procurement analytics', title: 'Procurement analytics', description: 'Explore recorded purchase spend and supplier activity.' },
+    '/insights/savings': { eyebrow: 'Business insights / quote comparisons', title: 'Savings history', description: 'Review quote comparison differences attached to saved purchase decisions.' },
+    '/insights/suppliers': { eyebrow: 'Business insights / supplier intelligence', title: 'Supplier insights', description: 'Review supplier quote, purchase and invoice counts from BillWise records.' },
   }
-  const content = pages[path] ?? pages['/insights/analytics']
-  const exportView = () => onToast(`${content.title} export prepared as a frontend demo.`)
-  if (path === '/insights/reports') return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export report</Button>} /><ModuleNotice>Report values are compiled from the same illustrative workspace records. No accounting connection or scheduled report is active.</ModuleNotice><MetricTiles items={[{ label: 'Reporting period', value: 'Nov 2026', meta: 'Last 30 days' }, { label: 'Procurement spend', value: '₹3.14L', meta: 'Before tax' }, { label: 'Verified savings', value: '₹56,000', meta: 'Captured value', tone: 'green' }, { label: 'Open review signals', value: '13', meta: 'Needs context', tone: 'amber' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Report sections" title="November review pack" detail="A concise set of sections for a business review" /><Button variant="secondary" size="sm" onClick={() => onToast('Report section order saved for this demo session.')}>Save view</Button></div><DataTable headers={['Section', 'What it covers', 'Status']}><tr><td><strong>Spend overview</strong></td><td>Monthly expenditure and procurement movement</td><td><StatusBadge tone="success">Ready</StatusBadge></td></tr><tr><td><strong>Savings summary</strong></td><td>Potential scope versus verified value</td><td><StatusBadge tone="success">Ready</StatusBadge></td></tr><tr><td><strong>Review appendix</strong></td><td>Six evidence-backed leakage signals</td><td><StatusBadge tone="warning">Review</StatusBadge></td></tr></DataTable></section></>
-  if (path === '/insights/savings') return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export savings view</Button>} /><ModuleNotice tone="success">Verified savings are captured value, while ₹78,000 remains the broader 13-finding opportunity scope. These measures are intentionally kept separate.</ModuleNotice><MetricTiles items={[{ label: 'Potential scope', value: '₹78,000', meta: '13 findings', tone: 'amber' }, { label: 'Verified savings', value: '₹56,000', meta: 'Captured value', tone: 'green' }, { label: 'Capture rate', value: '72%', meta: 'Verified / potential' }, { label: 'Latest month', value: '₹56,000', meta: 'November verified' }]} /><section className="panel module-panel"><SectionHeading eyebrow="Value movement" title="Potential versus verified" detail="Monthly demonstration figures" /><div className="savings-bars savings-bars--insights">{savingsTrend.map((item) => <div className="savings-bar-group" key={item.label}><div className="bar-pair"><span className="bar bar--potential" style={{ height: `${(item.potential / 80000) * 100}%` }} /><span className="bar bar--verified" style={{ height: `${(item.verified / 80000) * 100}%` }} /></div><span>{item.label}</span></div>)}</div><div className="panel__footer savings-legend"><span><TinyLegend color="#c7d4dc">Potential savings</TinyLegend><TinyLegend color="#3f765f">Verified savings</TinyLegend></span><button className="panel-link" onClick={() => onToast('Savings movement is already filtered to the current sample period.')}>Review methodology <ArrowRight size={14} /></button></div></section></>
-  if (path === '/insights/suppliers') return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export supplier view</Button>} /><ModuleNotice>Supplier insights summarize sample procurement records. They are not supplier ratings or live performance measurements.</ModuleNotice><MetricTiles items={[{ label: 'Active suppliers', value: '06', meta: 'Current sample' }, { label: 'Largest relationship', value: '31%', meta: 'Vertex Office share' }, { label: 'Stable partners', value: '01', meta: 'Based on sample signals', tone: 'green' }, { label: 'Needs review', value: '02', meta: 'Context required', tone: 'amber' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Partner overview" title="Supplier context" detail="Spend share and review signals" /><button className="toolbar-filter" onClick={() => onToast('Supplier filters are available in this demo view.')}>Filter <Filter size={14} /></button></div><DataTable headers={['Supplier', 'Spend share', 'Records', 'Signal', 'Next step']}><tr><td><strong>Vertex Office</strong></td><td>31% · ₹1.24L</td><td>08</td><td><StatusBadge tone="success">Stable</StatusBadge></td><td>Maintain context</td></tr><tr><td><strong>Northstar Tech</strong></td><td>23% · ₹92k</td><td>05</td><td><StatusBadge tone="warning">Review</StatusBadge></td><td>Check price movement</td></tr><tr><td><strong>Morrow Logistics</strong></td><td>18% · ₹71k</td><td>04</td><td><StatusBadge tone="warning">Review</StatusBadge></td><td>Reconcile freight</td></tr><tr><td><strong>Asteria Supplies</strong></td><td>14% · ₹56k</td><td>03</td><td><StatusBadge tone="neutral">Watch</StatusBadge></td><td>Keep comparing</td></tr></DataTable></section></>
-  return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export analytics</Button>} /><ModuleNotice>Analytics values are calculated from the local sample records and are intended to help explain the procurement workflow.</ModuleNotice><MetricTiles items={[{ label: 'Procurement spend', value: '₹24.8L', meta: 'Year to date' }, { label: 'Top supplier share', value: '31%', meta: 'Vertex Office' }, { label: 'Potential savings', value: '₹78,000', meta: 'Broader scope', tone: 'amber' }, { label: 'Verified savings', value: '₹56,000', meta: 'Captured value', tone: 'green' }]} /><div className="insights-grid"><section className="panel module-panel"><SectionHeading eyebrow="Monthly pulse" title="Procurement movement" detail="Relative sample spend by month" /><div className="insight-bars">{[38, 48, 44, 62, 55, 72, 64, 81].map((value, index) => <div className="insight-bar" key={index}><span style={{ height: `${value}%` }} /><small>{['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov'][index]}</small></div>)}</div><button className="panel-link" onClick={() => onToast('Monthly pattern detail opened in the demo workspace.')}>Inspect pattern <ArrowRight size={14} /></button></section><section className="panel module-panel"><SectionHeading eyebrow="Decision notes" title="Signals worth context" detail="A short list for the next review" /><div className="insight-notes"><InsightNote icon={<ArrowUpRight size={16} />} title="Northstar pricing moved up" detail="Network switch pricing is 28.4% above the earlier matched invoice." tone="warning" /><InsightNote icon={<Target size={16} />} title="Vertex remains preferred" detail="The selected chair quote is ₹2,500 below the alternative before tax." tone="success" /><InsightNote icon={<History size={16} />} title="Review recurring freight" detail="Morrow Logistics has two overlapping service windows to reconcile." tone="info" /></div></section></div></>
+  const page = pageInfo[path] ?? pageInfo['/insights/analytics']
+  const summary = data?.summary
+  const monthLimit = period === 'All months' ? data?.monthly_spend.length ?? 0 : period === 'Last 12 months' ? 12 : 6
+  const monthly = (data?.monthly_spend ?? []).slice(-monthLimit)
+  const filteredSavings = (data?.savings_history ?? []).filter((row) => (period === 'All months' || row.created_at.slice(0, 7) >= (monthly[0]?.month ?? '9999-99')) && (row.purchase_title + ' ' + row.supplier_name).toLowerCase().includes(search.toLowerCase()))
+  const filteredSuppliers = (data?.suppliers ?? []).filter((row) => (row.supplier_name).toLowerCase().includes(search.toLowerCase()))
+  const maxSpend = Math.max(1, ...monthly.map((row) => row.selected_spend))
+  const exportView = () => { window.print(); onToast('Print dialog opened. Choose Save as PDF to export this report.') }
+  const notice = error || (loading ? 'Loading saved BillWise records…' : 'Figures below are calculated from records stored in the BillWise database.')
+  if (path === '/insights/reports') return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print report</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice}</ModuleNotice>
+    <div className="memory-controls"><label>Period<SelectField label="Report period" value={period} onChange={setPeriod} options={['Last 6 months', 'Last 12 months', 'All months']} /></label></div>
+    <MetricTiles items={[
+      { label: 'Selected purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: 'Recorded decisions' },
+      { label: 'Quote comparison difference', value: displayAmount(summary?.quote_comparison_savings ?? 0), meta: 'Decision benchmark', tone: 'blue' },
+      { label: 'Invoices recorded', value: String(summary?.total_invoices ?? 0), meta: 'Saved in BillWise' },
+      { label: 'Open findings', value: String(summary?.open_findings ?? 0), meta: displayAmount(summary?.money_at_risk ?? 0) + ' positive exposure', tone: 'amber' },
+    ]} />
+    <section className="panel module-panel"><SectionHeading eyebrow="Recorded purchase activity" title="Monthly report" detail="Purchase totals reflect recorded supplier decisions." /><DataTable headers={['Month', 'Decisions', 'Selected spend', 'Quote comparison difference']} empty={loading ? 'Loading report data…' : 'No purchase decisions have been recorded yet.'}>
+      {monthly.map((row) => <tr key={row.month}><td>{row.month}</td><td>{row.purchase_count}</td><td>{displayAmount(row.selected_spend)}</td><td>{displayAmount(row.quote_comparison_savings)}</td></tr>)}
+    </DataTable></section>
+  </>
+  if (path === '/insights/savings') return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print savings history</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice} Quote comparison differences are benchmarks, not proof of realized or recovered savings.</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Recorded decisions', value: String(summary?.purchase_decisions ?? 0), meta: 'Saved choices' },
+      { label: 'Quote comparison difference', value: displayAmount(summary?.quote_comparison_savings ?? 0), meta: 'Highest quote versus selected quote', tone: 'blue' },
+      { label: 'Selected purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: 'Recorded decisions' },
+      { label: 'Invoices needing review', value: String(summary?.pending_invoices ?? 0), meta: 'Not counted as savings', tone: 'amber' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Decision evidence" title="Saved quote comparisons" detail="Each row comes from a purchase decision and its selected supplier quote." /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Purchase request', 'Selected supplier', 'Selected total', 'Quote comparison difference', 'Recorded']} empty={loading ? 'Loading saved decisions…' : 'No purchase decisions have been recorded yet.'}>
+      {filteredSavings.map((row) => <tr key={row.id}><td><strong>{row.purchase_title}</strong><small>Request #{row.purchase_request_id}</small></td><td>{row.supplier_name}</td><td>{displayAmount(row.selected_total)}</td><td>{displayAmount(row.quote_comparison_savings)}</td><td>{row.created_at}</td></tr>)}
+    </DataTable></section>
+  </>
+  if (path === '/insights/suppliers') return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print supplier report</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice} Counts show recorded activity; they are not supplier quality ratings.</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Suppliers with quotes', value: String(summary?.suppliers_tracked ?? 0), meta: 'Saved suppliers' },
+      { label: 'Recorded purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: 'Selected quotes' },
+      { label: 'Supplier quote records', value: String(summary?.total_quotes ?? 0), meta: 'All saved quotes' },
+      { label: 'Open invoice findings', value: String(summary?.open_findings ?? 0), meta: 'Across all suppliers', tone: 'amber' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Supplier records" title="Saved supplier activity" detail="Purchases and invoice counts are taken from stored records." /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Supplier', 'Quotes', 'Decisions', 'Selected spend', 'Invoices', 'Open findings']} empty={loading ? 'Loading supplier activity…' : 'No supplier quote records yet.'}>
+      {filteredSuppliers.map((row) => <tr key={row.supplier_id}><td><strong>{row.supplier_name}</strong></td><td>{row.quote_count}</td><td>{row.decision_count}</td><td>{displayAmount(row.selected_spend)}</td><td>{row.invoice_count}</td><td>{row.open_findings}</td></tr>)}
+    </DataTable></section>
+  </>
+  return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print analytics</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice} Months without recorded purchase decisions are not shown.</ModuleNotice>
+    <div className="memory-controls"><label>Period<SelectField label="Analytics period" value={period} onChange={setPeriod} options={['Last 6 months', 'Last 12 months', 'All months']} /></label></div>
+    <MetricTiles items={[
+      { label: 'Selected purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: String(summary?.purchase_decisions ?? 0) + ' decisions' },
+      { label: 'Supplier participation', value: String(summary?.suppliers_tracked ?? 0), meta: String(summary?.total_quotes ?? 0) + ' quotes' },
+      { label: 'Quote comparison difference', value: displayAmount(summary?.quote_comparison_savings ?? 0), meta: 'Decision benchmark', tone: 'blue' },
+      { label: 'Open discrepancy exposure', value: displayAmount(summary?.money_at_risk ?? 0), meta: String(summary?.open_findings ?? 0) + ' findings', tone: 'amber' },
+    ]} />
+    <div className="insights-grid"><section className="panel module-panel"><SectionHeading eyebrow="Recorded purchase spend" title="Monthly movement" detail="Totals by purchase-decision month" />
+      {monthly.length ? <div className="insight-bars">{monthly.map((row) => <div className="insight-bar" key={row.month}><span style={{ height: Math.max(3, (row.selected_spend / maxSpend) * 100) + '%' }} /><small>{row.month}</small></div>)}</div> : <div className="empty-state"><BarChart3 size={18} /><strong>No purchase activity yet</strong><span>Record decisions from saved supplier comparisons to populate analytics.</span></div>}
+    </section><section className="panel module-panel"><SectionHeading eyebrow="Supplier activity" title="Recorded suppliers" detail="Based on saved quotes, decisions and invoices." /><DataTable headers={['Supplier', 'Quotes', 'Decisions', 'Selected spend']} empty={loading ? 'Loading supplier activity…' : 'No supplier records yet.'}>
+      {(data?.suppliers ?? []).slice(0, 6).map((row) => <tr key={row.supplier_id}><td>{row.supplier_name}</td><td>{row.quote_count}</td><td>{row.decision_count}</td><td>{displayAmount(row.selected_spend)}</td></tr>)}
+    </DataTable></section></div>
+  </>
 }
 
 function InsightNote({ icon, title, detail, tone }: { icon: ReactNode; title: string; detail: string; tone: string }) { return <div className="insight-note"><span className={`insight-note__icon insight-note__icon--${tone}`}>{icon}</span><div><strong>{title}</strong><span>{detail}</span></div><ArrowRight size={14} /></div> }
 
 function SettingsWorkspace({ path, onToast }: { path: string } & ModuleProps) {
+  const [storedSettings] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(window.localStorage.getItem('billwise.settings') ?? '{}') as Record<string, string> }
+    catch { return {} }
+  })
   const [saved, setSaved] = useState(false)
-  const [businessName, setBusinessName] = useState('Arbor & Co.')
-  const [legalName, setLegalName] = useState('Arbor & Co.');
-  const [currency, setCurrency] = useState('INR · ₹')
-  const [reviewWindow, setReviewWindow] = useState('Last 30 days')
-  const [density, setDensity] = useState('Comfortable')
-  const [displayName, setDisplayName] = useState('Workspace owner')
-  const [email, setEmail] = useState('owner@arbor.example')
-  const [supportTopic, setSupportTopic] = useState('Understanding demo data')
-  const save = () => { setSaved(true); onToast(`${path === '/settings/business' ? 'Business profile' : path === '/settings/preferences' ? 'Preferences' : path === '/settings/account' ? 'Account settings' : 'Support preferences'} saved in the demo session.`) }
-  if (path === '/settings/business') return <><WorkspaceHeader eyebrow="Settings / workspace identity" title="Business profile" description="Keep the company identity and display currency consistent across procurement records." action={<Button icon={<Save size={15} />} onClick={save}>Save profile</Button>} /><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Business information" title="Arbor & Co." detail="Displayed in the local demonstration workspace." /><div className="settings-form"><label>Business name<input value={businessName} onChange={(event) => { setBusinessName(event.target.value); setSaved(false) }} /></label><label>Legal or trading name<input value={legalName} onChange={(event) => { setLegalName(event.target.value); setSaved(false) }} /></label><label>Primary currency<SelectField label="Primary currency" value={currency} onChange={(value) => { setCurrency(value); setSaved(false) }} options={['INR · ₹', 'USD · $', 'EUR · €']} /></label><label>Default review window<SelectField label="Default review window" value={reviewWindow} onChange={(value) => { setReviewWindow(value); setSaved(false) }} options={['Last 30 days', 'Last 90 days', 'Year to date']} /></label></div><ModuleNotice tone={saved ? 'success' : 'info'}>{saved ? 'Business profile changes are saved locally.' : 'These fields affect display only in this frontend demonstration.'}</ModuleNotice></section><section className="panel module-panel"><SectionHeading eyebrow="Profile context" title="Keep records consistent" detail="Useful conventions for future integrations." /><div className="principle-list"><div><Check size={15} /><span>Use the same company name on quotations, purchase decisions and invoices.</span></div><div><Check size={15} /><span>Currency changes do not perform conversion or alter stored values.</span></div><div><Check size={15} /><span>Workspace identity is local until a backend is connected.</span></div></div></section></div></>
-  if (path === '/settings/preferences') return <><WorkspaceHeader eyebrow="Settings / experience controls" title="Preferences" description="Tune how BillWise presents the sample workspace and review information." action={<Button icon={<Save size={15} />} onClick={save}>Save preferences</Button>} /><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Interface preferences" title="Workspace display" detail="Controls are local to this browser session." /><div className="settings-form"><label>Workspace density<SelectField label="Workspace density" value={density} onChange={(value) => { setDensity(value); setSaved(false) }} options={['Comfortable', 'Compact']} /></label><label>Default review window<SelectField label="Default review window" value={reviewWindow} onChange={(value) => { setReviewWindow(value); setSaved(false) }} options={['Last 30 days', 'Last 90 days', 'Year to date']} /></label><label>Display currency<SelectField label="Display currency" value={currency} onChange={(value) => { setCurrency(value); setSaved(false) }} options={['INR · ₹', 'USD · $', 'EUR · €']} /></label><label>Notification summary<select value="Important alerts only" onChange={() => setSaved(false)}><option>Important alerts only</option><option>All sample activity</option></select></label></div><ModuleNotice tone={saved ? 'success' : 'info'}>{saved ? 'Preference changes are saved locally.' : 'Preferences change presentation only; no notification service is connected.'}</ModuleNotice></section><section className="panel module-panel"><SectionHeading eyebrow="Preference guidance" title="Keep the review focused" detail="Recommended defaults for a first-time user." /><div className="principle-list"><div><Check size={15} /><span>Comfortable density keeps tables readable during a presentation.</span></div><div><Check size={15} /><span>Use a shorter review window for a focused operating view.</span></div><div><Check size={15} /><span>Alerts remain sample notifications until integrations are added.</span></div></div></section></div></>
-  if (path === '/settings/account') return <><WorkspaceHeader eyebrow="Settings / account controls" title="Account settings" description="Review the local profile used by this frontend-only workspace." action={<Button icon={<Save size={15} />} onClick={save}>Save account</Button>} /><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Profile and access" title="Workspace owner" detail="Authentication and permissions are not connected in this demo." /><div className="settings-form"><label>Display name<input value={displayName} onChange={(event) => { setDisplayName(event.target.value); setSaved(false) }} /></label><label>Email address<input type="email" value={email} onChange={(event) => { setEmail(event.target.value); setSaved(false) }} /></label><label>Workspace role<select defaultValue="Owner"><option>Owner</option><option>Reviewer</option><option>Viewer</option></select></label><label>Session status<input readOnly className="calculated-field" value="Local demo session" /></label></div><ModuleNotice tone={saved ? 'success' : 'warning'}>{saved ? 'Account display changes are saved locally.' : 'No sign-in, password, permission, or account mutation is performed.'}</ModuleNotice></section><section className="panel module-panel"><SectionHeading eyebrow="Access boundary" title="What is and is not connected" detail="This keeps the demo honest." /><div className="principle-list"><div><Check size={15} /><span>Profile values remain in component state and reset on reload.</span></div><div><Check size={15} /><span>No real account, team, or permission records are changed.</span></div><div><Check size={15} /><span>Backend authentication can be added without changing this navigation model.</span></div></div></section></div></>
-  return <><WorkspaceHeader eyebrow="Settings / support" title="Help and support" description="Find concise guidance for using the BillWise frontend demonstration responsibly." action={<Button icon={<ArrowRight size={15} />} onClick={() => onToast('Support request drafting is available in this demo only.')}>Draft support note</Button>} /><ModuleNotice>BillWise is a frontend demonstration. Support actions below do not send a message or create a ticket.</ModuleNotice><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Common questions" title="Choose a topic" detail="The selected topic is used only to shape the local guidance view." /><div className="settings-form"><label>Support topic<SelectField label="Support topic" value={supportTopic} onChange={setSupportTopic} options={['Understanding demo data', 'Using invoice verification', 'Working with quotations', 'Understanding savings figures']} /></label></div><div className="support-answer"><strong>{supportTopic}</strong><p>{supportTopic === 'Using invoice verification' ? 'Open Invoice / PO Verification to compare expected and actual values, then record a local review action.' : supportTopic === 'Working with quotations' ? 'Use Supplier Quotations to select a file locally, search records, or add a structured quotation in the current session.' : supportTopic === 'Understanding savings figures' ? '₹78,000 is the broader opportunity scope, ₹58,260 is itemized evidence-backed impact, and ₹56,000 is verified savings.' : 'Sample records are illustrative and are not connected to accounting, banking, OCR, live AI, or supplier messaging.'}</p></div></section><section className="panel module-panel"><SectionHeading eyebrow="Need more help?" title="Support boundaries" detail="Available actions in this frontend-only handoff." /><div className="principle-list"><div><Check size={15} /><span>Review the relevant module before acting on any sample signal.</span></div><div><Check size={15} /><span>File selection and AI-style copy remain local and are not sent anywhere.</span></div><div><Check size={15} /><span>Use the provided README for local setup and build instructions.</span></div></div></section></div></>
+  const [businessName, setBusinessName] = useState(storedSettings.businessName ?? 'Arbor & Co.')
+  const [legalName, setLegalName] = useState(storedSettings.legalName ?? 'Arbor & Co.')
+  const [currency, setCurrency] = useState(storedSettings.currency ?? 'INR · ₹')
+  const [reviewWindow, setReviewWindow] = useState(storedSettings.reviewWindow ?? 'Last 30 days')
+  const [density, setDensity] = useState(storedSettings.density ?? 'Comfortable')
+  const [notificationSummary, setNotificationSummary] = useState(storedSettings.notificationSummary ?? 'Important alerts only')
+  const [displayName, setDisplayName] = useState(storedSettings.displayName ?? 'Workspace owner')
+  const [email, setEmail] = useState(storedSettings.email ?? '')
+  const [supportTopic, setSupportTopic] = useState(storedSettings.supportTopic ?? 'Using BillWise')
+  const save = () => {
+    try {
+      window.localStorage.setItem('billwise.settings', JSON.stringify({ businessName, legalName, currency, reviewWindow, density, notificationSummary, displayName, email, supportTopic }))
+      setSaved(true)
+      onToast('Settings saved in this browser.')
+    } catch {
+      setSaved(false)
+      onToast('Browser storage is unavailable. Settings were not saved.')
+    }
+  }
+  if (path === '/settings/business') return <><WorkspaceHeader eyebrow="Settings / workspace identity" title="Business profile" description="Keep the company identity and display currency consistent across procurement records." action={<Button icon={<Save size={15} />} onClick={save}>Save profile</Button>} badge="Browser storage" /><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Business information" title="Arbor & Co." detail="Business details saved for this browser." /><div className="settings-form"><label>Business name<input value={businessName} onChange={(event) => { setBusinessName(event.target.value); setSaved(false) }} /></label><label>Legal or trading name<input value={legalName} onChange={(event) => { setLegalName(event.target.value); setSaved(false) }} /></label><label>Primary currency<SelectField label="Primary currency" value={currency} onChange={(value) => { setCurrency(value); setSaved(false) }} options={['INR · ₹', 'USD · $', 'EUR · €']} /></label><label>Default review window<SelectField label="Default review window" value={reviewWindow} onChange={(value) => { setReviewWindow(value); setSaved(false) }} options={['Last 30 days', 'Last 90 days', 'Year to date']} /></label></div><ModuleNotice tone={saved ? 'success' : 'info'}>{saved ? 'Business profile changes are saved in this browser.' : 'These details are saved in this browser; they do not change quote or invoice records.'}</ModuleNotice></section><section className="panel module-panel"><SectionHeading eyebrow="Profile context" title="Keep records consistent" detail="Useful conventions for future integrations." /><div className="principle-list"><div><Check size={15} /><span>Use the same company name on quotations, purchase decisions and invoices.</span></div><div><Check size={15} /><span>Currency changes do not perform conversion or alter stored values.</span></div><div><Check size={15} /><span>Workspace identity is local until a backend is connected.</span></div></div></section></div></>
+  if (path === '/settings/preferences') return <><WorkspaceHeader eyebrow="Settings / experience controls" title="Preferences" description="Choose how BillWise presents your saved workspace and review information." action={<Button icon={<Save size={15} />} onClick={save}>Save preferences</Button>} badge="Browser storage" /><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Interface preferences" title="Workspace display" detail="Controls are local to this browser session." /><div className="settings-form"><label>Workspace density<SelectField label="Workspace density" value={density} onChange={(value) => { setDensity(value); setSaved(false) }} options={['Comfortable', 'Compact']} /></label><label>Default review window<SelectField label="Default review window" value={reviewWindow} onChange={(value) => { setReviewWindow(value); setSaved(false) }} options={['Last 30 days', 'Last 90 days', 'Year to date']} /></label><label>Display currency<SelectField label="Display currency" value={currency} onChange={(value) => { setCurrency(value); setSaved(false) }} options={['INR · ₹', 'USD · $', 'EUR · €']} /></label><label>Notification summary<select value={notificationSummary} onChange={(event) => { setNotificationSummary(event.target.value); setSaved(false) }}><option>Important alerts only</option><option>All available activity</option></select></label></div><ModuleNotice tone={saved ? 'success' : 'info'}>{saved ? 'Preference changes are saved in this browser.' : 'Preferences change presentation only; no notification service is connected.'}</ModuleNotice></section><section className="panel module-panel"><SectionHeading eyebrow="Preference guidance" title="Keep the review focused" detail="Recommended defaults for a first-time user." /><div className="principle-list"><div><Check size={15} /><span>Comfortable density keeps tables readable during a presentation.</span></div><div><Check size={15} /><span>Use a shorter review window for a focused operating view.</span></div><div><Check size={15} /><span>Alerts remain sample notifications until integrations are added.</span></div></div></section></div></>
+  if (path === '/settings/account') return <><WorkspaceHeader eyebrow="Settings / account controls" title="Account settings" description="Review the local profile used by this frontend-only workspace." action={<Button icon={<Save size={15} />} onClick={save}>Save account</Button>} badge="Browser storage" /><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Profile and access" title="Workspace owner" detail="Authentication and permissions are not connected in this demo." /><div className="settings-form"><label>Display name<input value={displayName} onChange={(event) => { setDisplayName(event.target.value); setSaved(false) }} /></label><label>Email address<input type="email" value={email} onChange={(event) => { setEmail(event.target.value); setSaved(false) }} /></label><label>Workspace role<select defaultValue="Owner"><option>Owner</option><option>Reviewer</option><option>Viewer</option></select></label><label>Session status<input readOnly className="calculated-field" value="Local demo session" /></label></div><ModuleNotice tone={saved ? 'success' : 'warning'}>{saved ? 'Account display changes are saved in this browser.' : 'No sign-in, password, permission, or account mutation is performed.'}</ModuleNotice></section><section className="panel module-panel"><SectionHeading eyebrow="Access boundary" title="What is and is not connected" detail="This keeps the demo honest." /><div className="principle-list"><div><Check size={15} /><span>Profile values remain in component state and reset on reload.</span></div><div><Check size={15} /><span>No real account, team, or permission records are changed.</span></div><div><Check size={15} /><span>Backend authentication can be added without changing this navigation model.</span></div></div></section></div></>
+  return <><WorkspaceHeader eyebrow="Settings / support" title="Help and support" description="Find concise guidance for using the BillWise frontend demonstration responsibly." action={<Button icon={<ArrowRight size={15} />} onClick={() => onToast('Support request drafting is available in this demo only.')}>Draft support note</Button>} /><ModuleNotice>BillWise is a frontend demonstration. Support actions below do not send a message or create a ticket.</ModuleNotice><div className="settings-layout"><section className="panel module-panel"><SectionHeading eyebrow="Common questions" title="Choose a topic" detail="The selected topic is used only to shape the local guidance view." /><div className="settings-form"><label>Support topic<SelectField label="Support topic" value={supportTopic} onChange={setSupportTopic} options={['Using BillWise', 'Using invoice verification', 'Working with quotations', 'Understanding savings figures']} /></label></div><div className="support-answer"><strong>{supportTopic}</strong><p>{supportTopic === 'Using invoice verification' ? 'Open Invoice / PO Verification to compare expected and actual values, then record a local review action.' : supportTopic === 'Working with quotations' ? 'Use Supplier Quotations to select a file locally, search records, or add a structured quotation in the current session.' : supportTopic === 'Understanding savings figures' ? '₹78,000 is the broader opportunity scope, ₹58,260 is itemized evidence-backed impact, and ₹56,000 is verified savings.' : 'Sample records are illustrative and are not connected to accounting, banking, OCR, live AI, or supplier messaging.'}</p></div></section><section className="panel module-panel"><SectionHeading eyebrow="Need more help?" title="Support boundaries" detail="Available actions in this frontend-only handoff." /><div className="principle-list"><div><Check size={15} /><span>Review the relevant module before acting on any sample signal.</span></div><div><Check size={15} /><span>File selection and AI-style copy remain local and are not sent anywhere.</span></div><div><Check size={15} /><span>Use the provided README for local setup and build instructions.</span></div></div></section></div></>
 }
 
 function DownloadIcon() { return <ArrowDownRight size={15} /> }

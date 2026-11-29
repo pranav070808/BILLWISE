@@ -30,6 +30,7 @@ class QuoteResponse(BaseModel):
     id: int
     purchase_request_id: int
     supplier_id: int
+    created_at: str
     supplier_name: str
     items: list[QuoteItemResponse]
     items_subtotal: float

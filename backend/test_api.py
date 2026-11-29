@@ -496,6 +496,36 @@ class BillWiseAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
 
+    def test_analytics_summary_uses_saved_decisions(self):
+        selected = self.create_quote(
+            title="Analytics purchase",
+            supplier="Analytics Supplier A",
+            quantity=2,
+            unit_price=100,
+            shipping=0,
+        )
+        self.create_quote(
+            title="Analytics purchase",
+            supplier="Analytics Supplier B",
+            quantity=2,
+            unit_price=150,
+            shipping=0,
+        )
+        self.create_decision(selected)
+
+        response = self.client.get("/api/analytics/summary")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["summary"]["total_quotes"], 2)
+        self.assertEqual(payload["summary"]["suppliers_tracked"], 2)
+        self.assertEqual(payload["summary"]["purchase_decisions"], 1)
+        self.assertEqual(payload["summary"]["selected_spend"], 200)
+        self.assertEqual(payload["summary"]["quote_comparison_savings"], 100)
+        self.assertEqual(len(payload["monthly_spend"]), 1)
+        self.assertEqual(len(payload["suppliers"]), 2)
+        self.assertEqual(len(payload["savings_history"]), 1)
+
 if __name__ == "__main__":
     unittest.main()
 
