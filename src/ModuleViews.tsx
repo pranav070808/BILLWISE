@@ -253,11 +253,73 @@ function DecisionWorkspace({ onToast }: ModuleProps) {
 function WorkflowStep({ index, title, status, active }: { index: string; title: string; status: string; active?: boolean }) { return <div className={cn('workflow-step', active && 'workflow-step--active')}><span>{index}</span><div><strong>{title}</strong><small>{status}</small></div><ChevronDown size={15} /></div> }
 
 function PurchaseHistoryWorkspace({ onToast }: ModuleProps) {
+  type HistoryRow = { key: string; reference: string; supplier: string; item: string; date: string; total: number; recordType: string; status: string; comparison: number }
+  const [quotes, setQuotes] = useState<ApiQuote[]>([])
+  const [decisions, setDecisions] = useState<ApiDecision[]>([])
+  const [invoices, setInvoices] = useState<ApiInvoice[]>([])
   const [search, setSearch] = useState('')
-  const records = [...historicalInvoices, ...quoteRecords.map((quote) => ({ id: quote.id, supplier: quote.supplier, date: quote.date, total: quoteTotal(quote), status: 'Quotation', change: 'New', item: quote.item }))].filter((record) => `${record.id} ${record.supplier} ${record.item}`.toLowerCase().includes(search.toLowerCase()))
-  return <><WorkspaceHeader eyebrow="Procurement hub / history" title="Purchase history" description="Trace how purchasing decisions, quotations and invoices have moved through the business over time." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={() => onToast('Purchase history export prepared as a frontend demo.')}>Export history</Button>} /><MetricTiles items={[{ label: 'Tracked purchases', value: '24', meta: 'Across 6 suppliers' }, { label: 'Average order value', value: '₹38,420', meta: 'Before tax' }, { label: 'Most purchased item', value: 'Chairs', meta: '18 units' }, { label: 'Records with context', value: '94%', meta: 'PO or quote linked', tone: 'green' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Chronology" title="Purchasing record" detail="Quotes and invoices in one timeline" /><button className="toolbar-filter" onClick={() => onToast('Date filters are available in the full history workflow.')}>Date range <ChevronDown size={14} /></button></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Date', 'Amount', 'Record type', 'Change']}>
-    {records.map((record) => <tr key={record.id}><td><strong>{record.id}</strong></td><td><strong>{record.supplier}</strong><small>{record.item}</small></td><td>{record.date}</td><td><strong>{displayAmount(record.total)}</strong></td><td><StatusBadge tone={record.status === 'Mismatch' ? 'warning' : 'neutral'}>{record.status}</StatusBadge></td><td>{record.change}</td></tr>)}
-  </DataTable></section></>
+  const [kind, setKind] = useState('All records')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    void Promise.all([billwiseApi.quotes(), billwiseApi.decisions(), billwiseApi.invoices()])
+      .then(([quoteRows, decisionRows, invoiceRows]) => { setQuotes(quoteRows); setDecisions(decisionRows); setInvoices(invoiceRows); setError('') })
+      .catch((reason) => setError(errorMessage(reason)))
+      .finally(() => setLoading(false))
+  }, [])
+  const quoteRows: HistoryRow[] = quotes.map((quote) => ({
+    key: 'quote-' + quote.id,
+    reference: 'Quote #' + quote.id,
+    supplier: quote.supplier_name,
+    item: quote.items.map((item) => item.item_name).join(', '),
+    date: quote.created_at,
+    total: quote.normalized_total,
+    recordType: 'Supplier quote',
+    status: quote.status,
+    comparison: 0,
+  }))
+  const decisionRows: HistoryRow[] = decisions.map((decision) => {
+    const quote = quotes.find((row) => row.id === decision.selected_quote_id)
+    return {
+      key: 'decision-' + decision.id,
+      reference: 'Decision #' + decision.id,
+      supplier: decision.supplier_name,
+      item: quote?.items.map((item) => item.item_name).join(', ') ?? 'Purchase decision',
+      date: decision.created_at,
+      total: decision.selected_total,
+      recordType: 'Purchase decision',
+      status: 'Recorded',
+      comparison: decision.evidenced_savings,
+    }
+  })
+  const invoiceRows: HistoryRow[] = invoices.map((invoice) => ({
+    key: 'invoice-' + invoice.id,
+    reference: invoice.invoice_number,
+    supplier: invoice.supplier_name,
+    item: 'Invoice verification',
+    date: invoice.created_at,
+    total: invoice.invoice_total,
+    recordType: 'Invoice',
+    status: invoice.status,
+    comparison: 0,
+  }))
+  const allRows = [...quoteRows, ...decisionRows, ...invoiceRows].sort((a, b) => b.date.localeCompare(a.date))
+  const rows = allRows.filter((row) => (kind === 'All records' || row.recordType === kind) && (row.reference + ' ' + row.supplier + ' ' + row.item).toLowerCase().includes(search.toLowerCase()))
+  const spend = decisions.reduce((total, row) => total + row.selected_total, 0)
+  const exportHistory = () => { window.print(); onToast('Print dialog opened. Choose Save as PDF to export purchase history.') }
+  return <>
+    <WorkspaceHeader eyebrow="Procurement hub / history" title="Purchase history" description="Browse the quotes, saved purchase choices and invoice checks recorded in BillWise." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={exportHistory}>Print history</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{error || (loading ? 'Loading saved purchase records…' : 'This history is assembled from persisted backend records.')}</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Supplier quotes', value: String(quotes.length), meta: 'Saved records' },
+      { label: 'Purchase decisions', value: String(decisions.length), meta: 'Recorded choices', tone: 'blue' },
+      { label: 'Selected purchase spend', value: displayAmount(spend), meta: 'Recorded decisions' },
+      { label: 'Invoices checked', value: String(invoices.length), meta: 'Saved verifications', tone: 'green' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Chronology" title="Purchasing record" detail="Quotes, decisions and invoice verifications" /><SelectField label="Record type" value={kind} onChange={setKind} options={['All records', 'Supplier quote', 'Purchase decision', 'Invoice']} /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Date', 'Amount', 'Record type', 'Status']} empty={loading ? 'Loading purchase history…' : 'No records match. Save a quote to start the history.'}>
+      {rows.map((row) => <tr key={row.key}><td><strong>{row.reference}</strong>{row.comparison > 0 && <small>Quote comparison difference {displayAmount(row.comparison)}</small>}</td><td><strong>{row.supplier}</strong><small>{row.item}</small></td><td>{row.date}</td><td><strong>{displayAmount(row.total)}</strong></td><td>{row.recordType}</td><td><StatusBadge tone={row.status === 'Matched' || row.status === 'Recorded' ? 'success' : row.status === 'Pending Review' ? 'warning' : 'neutral'}>{row.status}</StatusBadge></td></tr>)}
+    </DataTable></section>
+  </>
 }
 
 function InvoiceManagementWorkspace({ path, onToast }: { path: string } & ModuleProps) {
@@ -371,9 +433,42 @@ function VerificationWorkspace({ onToast }: ModuleProps) {
 
 function EvidencePanel({ mismatches, reviewReasons, onToast }: { mismatches: Array<{ label: string; expected: string; actual: string; difference: string; status: string }>; reviewReasons: string[]; onToast: Toast }) { const hasReviewConditions = mismatches.length > 0 || reviewReasons.length > 0; return <div className="evidence-panel"><div className="evidence-summary"><ShieldAlert size={18} /><div><strong>{hasReviewConditions ? 'Review condition identified' : 'No corrective action required'}</strong><span>{hasReviewConditions ? 'Review the highlighted discrepancies and supporting signals before approving this invoice.' : 'The sample invoice can move forward in the workflow.'}</span></div></div>{hasReviewConditions ? <div className="evidence-findings">{mismatches.map((row) => <div className="evidence-finding" key={row.label}><div><strong>{row.label}</strong><span>Expected {row.expected} · actual {row.actual} · difference {row.difference}</span></div><StatusBadge tone="warning">Investigate</StatusBadge></div>)}{reviewReasons.map((reason) => <div className="evidence-finding" key={reason}><div><strong>Additional review signal</strong><span>{reason} linked to this invoice; compare the supporting delivery records before approval.</span></div><StatusBadge tone="warning">Investigate</StatusBadge></div>)}</div> : <div className="empty-state"><Check size={20} /><strong>Supporting values are aligned</strong><span>Evidence panel is intentionally quiet when no discrepancy is detected.</span></div>}<Button onClick={() => onToast(hasReviewConditions ? 'Review action recorded in the demo session.' : 'Invoice marked ready for approval in the demo session.')}>{hasReviewConditions ? 'Record corrective action' : 'Mark ready for approval'}</Button></div> }
 
-function VerificationHistoryWorkspace({ onToast }: ModuleProps) { const [search, setSearch] = useState(''); const [filter, setFilter] = useState('All statuses'); const records = invoiceRecords.filter((invoice) => { const status = verificationStatusFor(invoice); const matchesSearch = `${invoice.id} ${invoice.supplier} ${invoice.po}`.toLowerCase().includes(search.toLowerCase()); return matchesSearch && (filter === 'All statuses' || status === filter) }); return <><WorkspaceHeader eyebrow="Invoice intelligence / audit trail" title="Verification history" description="Review previous invoice checks, discrepancy outcomes and the evidence behind each decision." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={() => onToast('Verification history export prepared as a demo.')}>Export history</Button>} /><MetricTiles items={[{ label: 'Checks completed', value: '42', meta: 'This quarter' }, { label: 'Matched', value: '31', meta: '74% of checks', tone: 'green' }, { label: 'Pending review', value: '08', meta: 'Needs attention', tone: 'amber' }, { label: 'Value protected', value: '₹56,000', meta: 'Verified savings', tone: 'blue' }]} /><section className="panel module-panel"><Toolbar search={search} onSearch={setSearch} filters={['All statuses', 'Matched', 'Mismatch', 'Pending Review']} filterLabel={filter} onFilter={setFilter} /><DataTable headers={['Invoice', 'Supplier', 'Checked', 'Result', 'Discrepancy', 'Reviewer action']}>
-  {records.map((invoice) => { const status = verificationStatusFor(invoice); const discrepancies = buildVerificationRows(invoice).filter((row) => row.status !== 'Matched').map((row) => row.label); const reviewReasons = reviewReasonsFor(invoice); const reviewSummary = [...discrepancies, ...reviewReasons].join(' / ') || 'None detected'; return <tr key={invoice.id}><td><strong>{invoice.id}</strong><small>{invoice.po}</small></td><td>{invoice.supplier}</td><td>{invoice.date}</td><td><StatusBadge tone={status === 'Matched' ? 'success' : status === 'Mismatch' ? 'critical' : 'warning'}>{status}</StatusBadge></td><td>{reviewSummary}</td><td><button className="table-action" onClick={() => onToast(`${invoice.id} detail opened in the demo verification workspace.`)}>Open detail <ArrowRight size={13} /></button></td></tr> })}
-  </DataTable></section></> }
+function VerificationHistoryWorkspace({ onToast }: ModuleProps) {
+  const [invoices, setInvoices] = useState<ApiInvoice[]>([])
+  const [findings, setFindings] = useState<ApiFinding[]>([])
+  const [summary, setSummary] = useState<{ open_findings: number; money_at_risk: number; resolved_findings: number; resolved_impact: number } | null>(null)
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('All statuses')
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    void Promise.all([billwiseApi.invoices(), billwiseApi.findings(), billwiseApi.leakSummary()])
+      .then(([invoiceRows, findingRows, totals]) => {
+        setInvoices(invoiceRows); setFindings(findingRows); setSummary(totals)
+        setSelectedId(invoiceRows[0]?.id ?? null); setError('')
+      })
+      .catch((reason) => setError(errorMessage(reason)))
+      .finally(() => setLoading(false))
+  }, [])
+  const filtered = invoices.filter((invoice) => (filter === 'All statuses' || invoice.status === filter) && (invoice.invoice_number + ' ' + invoice.supplier_name).toLowerCase().includes(search.toLowerCase()))
+  const selected = invoices.find((invoice) => invoice.id === selectedId)
+  const selectedFindings = findings.filter((finding) => finding.invoice_id === selectedId)
+  const printHistory = () => { window.print(); onToast('Print dialog opened. Choose Save as PDF to export verification history.') }
+  return <>
+    <WorkspaceHeader eyebrow="Invoice intelligence / audit trail" title="Verification history" description="Review actual invoice checks and the backend findings recorded for each invoice." action={<Button variant="secondary" icon={<DownloadIcon />} onClick={printHistory}>Print history</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{error || (loading ? 'Loading saved invoice checks…' : 'Verification history comes from persisted invoice and finding records.')}</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Checks completed', value: String(invoices.length), meta: 'Saved invoices' },
+      { label: 'Matched invoices', value: String(invoices.filter((invoice) => invoice.status === 'Matched').length), meta: 'No discrepancy findings', tone: 'green' },
+      { label: 'Pending review', value: String(invoices.filter((invoice) => invoice.status === 'Pending Review').length), meta: 'Requires review', tone: 'amber' },
+      { label: 'Open discrepancy exposure', value: displayAmount(summary?.money_at_risk ?? 0), meta: String(summary?.open_findings ?? 0) + ' open findings' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Verification records" title="Invoice checks" detail="Select a record to inspect its finding evidence." /><SelectField label="Invoice result filter" value={filter} onChange={setFilter} options={['All statuses', 'Matched', 'Pending Review']} /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Invoice', 'Supplier', 'Checked', 'Result', 'Findings', 'Review']} empty={loading ? 'Loading verification history…' : 'No saved invoice checks yet.'}>
+      {filtered.map((invoice) => { const count = findings.filter((finding) => finding.invoice_id === invoice.id).length; return <tr key={invoice.id}><td><strong>{invoice.invoice_number}</strong></td><td>{invoice.supplier_name}</td><td>{invoice.created_at}</td><td><StatusBadge tone={invoice.status === 'Matched' ? 'success' : 'warning'}>{invoice.status}</StatusBadge></td><td>{count}</td><td><button className="table-action" onClick={() => setSelectedId(selectedId === invoice.id ? null : invoice.id)}>{selectedId === invoice.id ? 'Hide evidence' : 'View evidence'} <ArrowRight size={13} /></button></td></tr> })}
+    </DataTable>{selected && <div className="investigation-block"><Eyebrow>{selected.invoice_number} · {selected.supplier_name}</Eyebrow><h3>Recorded findings</h3>{selectedFindings.length ? <DataTable headers={['Finding', 'Severity', 'Evidence', 'Impact', 'Status']}>{selectedFindings.map((finding) => <tr key={finding.id}><td>{finding.finding_type}</td><td>{finding.severity}</td><td>{finding.description}</td><td>{displayAmount(finding.financial_impact)}</td><td>{finding.status}</td></tr>)}</DataTable> : <p>No discrepancy findings were returned for this invoice.</p>}</div>}</section>
+  </>
+}
 
 function LeakDetectorWorkspace({ onToast }: ModuleProps) {
   const [findings, setFindings] = useState<Array<ApiFinding & { invoice_id: number; invoice_number: string; supplier_name: string }>>([])
