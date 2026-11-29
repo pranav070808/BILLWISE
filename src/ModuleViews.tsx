@@ -1,4 +1,4 @@
-import { Children, useMemo, useRef, useState } from 'react'
+import { Children, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   AlertTriangle,
@@ -33,11 +33,37 @@ import {
 } from 'lucide-react'
 import { Button, Eyebrow, Modal, Notice, SectionHeading, SelectField, StatusBadge, TinyLegend, cn } from './components'
 import { formatCompactCurrency, formatCurrency, savingsTrend } from './data'
+import { billwiseApi, type ApiQuote, type PurchaseRequest } from './api'
 import { createQuoteId, displayAmount, historicalInvoices, invoiceRecords, leakRecords, lineTotal, priceMemory, quoteRecords, quoteTotal, uniqueValues, type InvoiceRecord, type QuoteRecord } from './moduleData'
 
 type Toast = (message: string) => void
 
 type ModuleProps = { onToast: Toast }
+
+function apiQuoteToRecord(quote: ApiQuote, requestTitle: string): QuoteRecord {
+  const item = quote.items[0]
+  const taxableBase = quote.items_subtotal + quote.shipping_cost - quote.discount_amount
+  return {
+    id: `QT-${quote.id}`,
+    supplier: quote.supplier_name,
+    request: requestTitle,
+    item: item?.item_name ?? 'Multiple items',
+    quantity: quote.items.reduce((sum, current) => sum + current.quantity, 0),
+    unitPrice: item?.unit_price ?? 0,
+    shipping: quote.shipping_cost,
+    taxRate: taxableBase > 0 ? quote.tax_amount / taxableBase * 100 : 0,
+    discount: quote.discount_amount,
+    currency: 'INR',
+    date: 'Saved to BillWise',
+    delivery: 'See supplier terms',
+    payment: 'See supplier terms',
+    validity: 'See supplier terms',
+  }
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'The request failed. Please try again.'
+}
 
 export function ModuleView({ path, onToast }: { path: string; onToast: Toast }) {
   if (path === '/procurement/quotations' || path === '/procurement/quote-management') return <QuotationWorkspace onToast={onToast} />
@@ -94,12 +120,31 @@ function QuoteForm({ onClose, onSave, existingIds }: { onClose: () => void; onSa
 }
 
 function QuotationWorkspace({ onToast }: ModuleProps) {
-  const [quotes, setQuotes] = useState(quoteRecords)
+  const [quotes, setQuotes] = useState<QuoteRecord[]>([])
+  const [requests, setRequests] = useState<PurchaseRequest[]>([])
   const [search, setSearch] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [quoteFileName, setQuoteFileName] = useState('')
   const [quoteFileError, setQuoteFileError] = useState('')
+  const [apiError, setApiError] = useState('')
+  const [loading, setLoading] = useState(true)
   const quoteFileInput = useRef<HTMLInputElement>(null)
+
+  const refresh = async () => {
+    setLoading(true)
+    try {
+      const [apiQuotes, apiRequests] = await Promise.all([billwiseApi.quotes(), billwiseApi.purchaseRequests()])
+      setRequests(apiRequests)
+      setQuotes(apiQuotes.map((quote) => apiQuoteToRecord(quote, apiRequests.find((request) => request.id === quote.purchase_request_id)?.title ?? `Request #${quote.purchase_request_id}`)))
+      setApiError('')
+    } catch (error) {
+      setApiError(errorMessage(error))
+    } finally {
+      setLoading(false)
+    }
+  }
+  useEffect(() => { void refresh() }, [])
+
   const filtered = quotes.filter((quote) => `${quote.supplier} ${quote.item} ${quote.id}`.toLowerCase().includes(search.toLowerCase()))
   const handleQuoteFile = (file?: File) => {
     setQuoteFileError('')
@@ -113,18 +158,65 @@ function QuotationWorkspace({ onToast }: ModuleProps) {
     }
     setQuoteFileName(file.name)
   }
-  return <><WorkspaceHeader eyebrow="Procurement hub / quote management" title="Supplier quotations" description="Capture the commercial detail behind every purchase request, then carry it into comparison and decision-making." action={<Button icon={<Plus size={16} />} onClick={() => setShowForm(true)}>Add quotation</Button>} /><ModuleNotice>Demonstration figures are intentionally consistent with the procurement workflow. Totals below include shipping and discounts and are shown before tax unless stated.</ModuleNotice><MetricTiles items={[{ label: 'Open quotations', value: String(quotes.length).padStart(2, '0'), meta: 'Across 3 requests' }, { label: 'Lowest normalized quote', value: '₹41,200', meta: 'Ergonomic chairs', tone: 'green' }, { label: 'Quotes expiring soon', value: '02', meta: 'Within 7 days', tone: 'amber' }, { label: 'Data completeness', value: '86%', meta: 'Average field coverage', tone: 'blue' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Quotation register" title="Manage commercial inputs" detail="Supplier, price and terms in one view" /><div><input ref={quoteFileInput} className="file-input-hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(event) => handleQuoteFile(event.target.files?.[0])} /><Button variant="secondary" icon={<Upload size={15} />} onClick={() => quoteFileInput.current?.click()}>Select quote file</Button></div></div>{quoteFileName && <div className="file-selection-status"><Upload size={14} /><strong>{quoteFileName}</strong><span>selected locally</span><button type="button" onClick={() => { setQuoteFileName(''); setQuoteFileError(''); if (quoteFileInput.current) quoteFileInput.current.value = '' }}>Clear</button></div>}{quoteFileError && <div className="file-selection-error" role="alert">{quoteFileError}</div>}<Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Qty', 'Before tax', 'Delivery', 'Validity', 'Status']}>
-  {filtered.map((quote) => <tr key={quote.id}><td><strong>{quote.id}</strong><small>{quote.date}</small></td><td><strong>{quote.supplier}</strong><small>{quote.item}</small></td><td>{quote.quantity}</td><td><strong>{displayAmount(quoteTotal(quote))}</strong><small>₹{quote.unitPrice.toLocaleString('en-IN')} unit</small></td><td>{quote.delivery}</td><td>{quote.validity}</td><td><StatusBadge tone={quote.id === 'QT-2048' ? 'success' : 'neutral'}>{quote.id === 'QT-2048' ? 'Selected sample' : 'Open'}</StatusBadge></td></tr>)}
-  </DataTable></section>{showForm && <Modal eyebrow="Procurement hub" title="Add supplier quotation" onClose={() => setShowForm(false)}><QuoteForm existingIds={quotes.map((quote) => quote.id)} onClose={() => setShowForm(false)} onSave={(quote) => { setQuotes((current) => [quote, ...current]); setShowForm(false); onToast(`${quote.id} added to this demo session.`) }} /></Modal>}</>
+  const saveQuote = async (quote: QuoteRecord) => {
+    const base = quote.quantity * quote.unitPrice + quote.shipping - quote.discount
+    try {
+      const saved = await billwiseApi.createQuote({
+        purchase_title: quote.request,
+        purchase_description: null,
+        supplier_name: quote.supplier,
+        items: [{ item_name: quote.item, quantity: quote.quantity, unit_price: quote.unitPrice }],
+        shipping_cost: quote.shipping,
+        tax_amount: Math.max(0, base * quote.taxRate / 100),
+        discount_amount: quote.discount,
+      })
+      const requestTitle = requests.find((request) => request.id === saved.purchase_request_id)?.title ?? quote.request
+      setQuotes((current) => [apiQuoteToRecord(saved, requestTitle), ...current])
+      setShowForm(false)
+      setApiError('')
+      onToast(`${saved.supplier_name}'s quotation was saved to the backend.`)
+      void refresh()
+    } catch (error) {
+      setApiError(errorMessage(error))
+    }
+  }
+  return <><WorkspaceHeader eyebrow="Procurement hub / quote management" title="Supplier quotations" description="Capture commercial details and save supplier quotes to BillWise." action={<Button icon={<Plus size={16} />} onClick={() => setShowForm(true)}>Add quotation</Button>} /><ModuleNotice tone={apiError ? 'warning' : 'success'}>{apiError ? apiError : loading ? 'Loading saved quotations from the BillWise API…' : 'Connected to BillWise API. New quotes are stored in SQLite through the backend.'}</ModuleNotice><MetricTiles items={[{ label: 'Saved quotations', value: String(quotes.length).padStart(2, '0'), meta: `${requests.length} purchase requests` }, { label: 'Suppliers tracked', value: String(new Set(quotes.map((quote) => quote.supplier)).size).padStart(2, '0'), meta: 'From saved quotes', tone: 'blue' }, { label: 'Purchase requests', value: String(requests.length).padStart(2, '0'), meta: 'Stored in BillWise' }, { label: 'Data source', value: apiError ? 'Offline' : loading ? 'Loading' : 'Live API', meta: 'Local backend', tone: apiError ? 'amber' : 'green' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Quotation register" title="Manage commercial inputs" detail="Stored supplier, price and normalized-cost data" /><div><input ref={quoteFileInput} className="file-input-hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(event) => handleQuoteFile(event.target.files?.[0])} /><Button variant="secondary" icon={<Upload size={15} />} onClick={() => quoteFileInput.current?.click()}>Select quote file</Button></div></div>{quoteFileName && <div className="file-selection-status"><Upload size={14} /><strong>{quoteFileName}</strong><span>Selected locally; document extraction is not connected yet.</span><button type="button" onClick={() => { setQuoteFileName(''); setQuoteFileError(''); if (quoteFileInput.current) quoteFileInput.current.value = '' }}>Clear</button></div>}{quoteFileError && <div className="file-selection-error" role="alert">{quoteFileError}</div>}<Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Qty', 'Total', 'Purchase request', 'Status']} empty={loading ? 'Loading saved quotations…' : 'No saved quotations yet. Add a quote to begin.'}>
+  {filtered.map((quote) => <tr key={quote.id}><td><strong>{quote.id}</strong><small>{quote.date}</small></td><td><strong>{quote.supplier}</strong><small>{quote.item}</small></td><td>{quote.quantity}</td><td><strong>{displayAmount(quoteTotal(quote, true))}</strong><small>Normalized incl. tax</small></td><td>{quote.request}</td><td><StatusBadge tone="success">Saved</StatusBadge></td></tr>)}
+  </DataTable></section>{showForm && <Modal eyebrow="Procurement hub" title="Add supplier quotation" onClose={() => setShowForm(false)}><QuoteForm existingIds={quotes.map((quote) => quote.id)} onClose={() => setShowForm(false)} onSave={(quote) => { void saveQuote(quote) }} /></Modal>}</>
 }
 
 function ComparisonWorkspace({ onToast }: ModuleProps) {
-  const [selected, setSelected] = useState('Supplier A')
-  const a = quoteRecords[0]
-  const b = quoteRecords[1]
-  const aTotal = quoteTotal(a)
-  const bTotal = quoteTotal(b)
-  return <><WorkspaceHeader eyebrow="Procurement hub / normalized comparison" title="Supplier comparison" description="Compare the complete purchasing cost, not just the unit price, before recording a buying decision." action={<Button icon={<ClipboardCheck size={16} />} onClick={() => onToast('Comparison is ready to carry into Purchase Decisions.')}>Record decision</Button>} /><ModuleNotice tone="success">Demonstration scenario · Supplier A is cheaper by ₹2,500 before tax after shipping and discounts are normalized.</ModuleNotice><MetricTiles items={[{ label: 'Recommended supplier', value: 'Supplier A', meta: 'Vertex Office', tone: 'green' }, { label: 'Normalized difference', value: '₹2,500', meta: 'Before tax', tone: 'blue' }, { label: 'Delivery advantage', value: '2 days', meta: 'Supplier B is faster', tone: 'amber' }, { label: 'Comparison confidence', value: 'High', meta: 'Complete quote fields' }]} /><section className="panel module-panel"><div className="comparison-hero"><div><Eyebrow>Purchase request / workspace refresh</Eyebrow><h2>5 ergonomic chairs</h2><p>All figures are demonstration data · before tax</p></div><StatusBadge tone="success">Normalized total cost</StatusBadge></div><div className="comparison-columns"><ComparisonCard label="Supplier A" quote={a} total={aTotal} selected={selected === 'Supplier A'} onSelect={() => setSelected('Supplier A')} recommended /><ComparisonCard label="Supplier B" quote={b} total={bTotal} selected={selected === 'Supplier B'} onSelect={() => setSelected('Supplier B')} /></div><div className="comparison-table"><div className="comparison-row comparison-row--head"><span>Cost component</span><strong>Supplier A</strong><strong>Supplier B</strong></div>{[['Unit price', a.unitPrice, b.unitPrice], ['Quantity', a.quantity, b.quantity], ['Shipping', a.shipping, b.shipping], ['Discount', -a.discount, -b.discount], ['Total before tax', aTotal, bTotal]].map(([label, left, right]) => <div className="comparison-row" key={String(label)}><span>{label}</span><strong>{label === 'Quantity' ? left : displayAmount(Number(left))}</strong><strong>{label === 'Quantity' ? right : displayAmount(Number(right))}</strong></div>)}</div><div className="recommendation-callout"><Target size={17} /><div><strong>{selected} is currently selected for the purchase decision.</strong><span>Recommendation is based on normalized cost, delivery timeline and payment terms — not unit price alone.</span></div><Button size="sm" onClick={() => onToast(`${selected} selected as the preferred supplier in this demo.`)}>Use selection</Button></div></section></>
+  const [requests, setRequests] = useState<PurchaseRequest[]>([])
+  const [requestId, setRequestId] = useState<number | null>(null)
+  const [quotes, setQuotes] = useState<ApiQuote[]>([])
+  const [selectedQuoteId, setSelectedQuoteId] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    void billwiseApi.purchaseRequests().then((rows) => {
+      setRequests(rows)
+      setRequestId(rows[0]?.id ?? null)
+      setError('')
+    }).catch((reason) => setError(errorMessage(reason))).finally(() => setLoading(false))
+  }, [])
+  useEffect(() => {
+    if (requestId === null) { setQuotes([]); return }
+    void billwiseApi.comparison(requestId).then((result) => {
+      setQuotes(result.quotes)
+      setSelectedQuoteId(result.quotes[0]?.id ?? null)
+      setError('')
+    }).catch((reason) => { setQuotes([]); setError(errorMessage(reason)) })
+  }, [requestId])
+  const selectedRequest = requests.find((request) => request.id === requestId)
+  const best = quotes[0]
+  const saveDecision = async () => {
+    if (!requestId || !selectedQuoteId) { onToast('Add at least one saved quote before recording a decision.'); return }
+    try {
+      await billwiseApi.createDecision({ purchase_request_id: requestId, selected_quote_id: selectedQuoteId, rationale: 'Selected after comparing normalized supplier totals.' })
+      onToast('Purchase decision saved through the BillWise API.')
+    } catch (reason) { setError(errorMessage(reason)) }
+  }
+  return <><WorkspaceHeader eyebrow="Procurement hub / normalized comparison" title="Supplier comparison" description="Compare saved supplier quotes using their normalized totals." action={<Button icon={<ClipboardCheck size={16} />} onClick={() => { void saveDecision() }}>Record decision</Button>} /><ModuleNotice tone={error ? 'warning' : 'success'}>{error || (loading ? 'Loading purchase requests…' : 'Live comparison from saved backend quotations. Totals include shipping, tax and discount.')}</ModuleNotice>{requests.length > 0 && <div className="memory-controls"><label>Purchase request<SelectField label="Purchase request" value={String(requestId ?? '')} onChange={(value) => setRequestId(Number(value))} options={requests.map((request) => String(request.id))} /></label><span className="memory-filter-note">{selectedRequest?.title ?? ''}</span></div>}<MetricTiles items={[{ label: 'Purchase request', value: selectedRequest?.title ?? '—', meta: `Request #${requestId ?? '—'}` }, { label: 'Quotes compared', value: String(quotes.length).padStart(2, '0'), meta: 'Live API records' }, { label: 'Lowest total', value: best ? displayAmount(best.normalized_total) : '—', meta: 'Including tax', tone: 'green' }, { label: 'Best supplier', value: best?.supplier_name ?? '—', meta: best ? 'Lowest normalized total' : 'No quotes yet', tone: 'blue' }]} /><section className="panel module-panel"><div className="comparison-hero"><div><Eyebrow>Purchase request</Eyebrow><h2>{selectedRequest?.title ?? (loading ? 'Loading…' : 'Choose a purchase request')}</h2><p>Values come from supplier quotes saved in BillWise.</p></div><StatusBadge tone="success">Normalized total cost</StatusBadge></div>{quotes.length ? <div className="comparison-columns">{quotes.map((quote) => <button type="button" key={quote.id} className={cn('comparison-module-card', selectedQuoteId === quote.id && 'comparison-module-card--selected')} onClick={() => setSelectedQuoteId(quote.id)}><div className="comparison-module-card__top"><div><strong>{quote.supplier_name}</strong><span>Quote #{quote.id}</span></div>{quote.is_best_value && <StatusBadge tone="success">Best value</StatusBadge>}</div><strong className="comparison-module-card__total">{displayAmount(quote.normalized_total)}</strong><span className="comparison-module-card__caption">Normalized total · difference from best {displayAmount(quote.difference_from_best ?? 0)}</span><div className="comparison-card__details">{quote.items.map((item, index) => <span key={index}>{item.item_name} · {item.quantity} × {displayAmount(item.unit_price)}</span>)}</div></button>)}</div> : <div className="empty-state"><Search size={18} /><strong>{loading ? 'Loading saved quotes' : 'No supplier quotes for this request'}</strong><span>Create quotes in Supplier Quotations, then compare them here.</span></div>}<div className="recommendation-callout"><Target size={17} /><div><strong>{selectedQuoteId ? `Quote #${selectedQuoteId} selected for this request.` : 'Select a quote to continue.'}</strong><span>The decision and normalized savings are recorded by the backend.</span></div><Button size="sm" disabled={!selectedQuoteId} onClick={() => { void saveDecision() }}>Record decision</Button></div></section></>
 }
 
 function ComparisonCard({ label, quote, total, selected, onSelect, recommended = false }: { label: string; quote: QuoteRecord; total: number; selected: boolean; onSelect: () => void; recommended?: boolean }) {
@@ -132,10 +224,35 @@ function ComparisonCard({ label, quote, total, selected, onSelect, recommended =
 }
 
 function DecisionWorkspace({ onToast }: ModuleProps) {
-  const [supplier, setSupplier] = useState('Supplier A')
-  const [rationale, setRationale] = useState('Lower normalized cost with a documented volume discount.')
+  const [requests, setRequests] = useState<PurchaseRequest[]>([])
+  const [quotes, setQuotes] = useState<ApiQuote[]>([])
+  const [decisions, setDecisions] = useState<Array<{ id: number; purchase_request_id: number; selected_quote_id: number; supplier_name: string; selected_total: number; evidenced_savings: number; rationale?: string | null; created_at: string }>>([])
+  const [requestId, setRequestId] = useState<number | null>(null)
+  const [quoteId, setQuoteId] = useState<number | null>(null)
+  const [rationale, setRationale] = useState('')
+  const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  return <><WorkspaceHeader eyebrow="Procurement hub / purchase decision" title="Purchase decisions" description="Record why a supplier was selected so the decision can travel cleanly into a purchase order and future review." action={<Button icon={<Save size={16} />} onClick={() => { setSaved(true); onToast('Purchase decision saved in the demo workspace.') }}>Save decision</Button>} /><div className="decision-layout"><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Decision record" title="Workspace refresh" detail="Ergonomic chairs · quantity 5" /><StatusBadge tone={saved ? 'success' : 'warning'}>{saved ? 'Saved in demo' : 'Draft'}</StatusBadge></div><div className="decision-fields"><label>Preferred supplier<SelectField label="Preferred supplier" value={supplier} onChange={setSupplier} options={['Supplier A', 'Supplier B']} /></label><label>Purchase order reference<input defaultValue="PO-1092" /></label><label className="field-wide">Selection rationale<textarea value={rationale} onChange={(event) => setRationale(event.target.value)} rows={4} /></label></div><div className="decision-summary"><div><span>Selected quotation</span><strong>{supplier === 'Supplier A' ? 'QT-2048 · ₹41,200 before tax' : 'QT-2049 · ₹43,700 before tax'}</strong></div><Check size={18} /></div></section><section className="panel module-panel"><SectionHeading eyebrow="Workflow continuity" title="What happens next" detail="The decision keeps its procurement context." /><div className="workflow-steps"><WorkflowStep index="01" title="Quotation" status="Complete" /><WorkflowStep index="02" title="Supplier decision" status={saved ? 'Recorded' : 'Draft'} active={!saved} /><WorkflowStep index="03" title="Purchase order" status="Next" /><WorkflowStep index="04" title="Invoice verification" status="Ready" /></div><ModuleNotice>All records are demonstration data. Backend persistence will be added separately.</ModuleNotice></section></div><section className="panel module-panel"><SectionHeading eyebrow="Previous decisions" title="Decision history" detail="A concise audit trail for purchasing choices" /><DataTable headers={['Decision', 'Supplier', 'Rationale', 'Recorded', 'Status']}><tr><td><strong>Workspace refresh</strong><small>5 ergonomic chairs</small></td><td>Vertex Office</td><td>Lower normalized cost and discount</td><td>28 Nov 2026</td><td><StatusBadge tone="success">Recorded</StatusBadge></td></tr><tr><td><strong>Warehouse supplies</strong><small>24 tape cartons</small></td><td>Asteria Supplies</td><td>Delivery timeline and availability</td><td>18 Nov 2026</td><td><StatusBadge tone="success">Recorded</StatusBadge></td></tr></DataTable></section></>
+  useEffect(() => {
+    void Promise.all([billwiseApi.purchaseRequests(), billwiseApi.quotes(), billwiseApi.decisions()])
+      .then(([requestRows, quoteRows, decisionRows]) => {
+        setRequests(requestRows); setQuotes(quoteRows); setDecisions(decisionRows)
+        setRequestId(requestRows[0]?.id ?? null)
+        setError('')
+      }).catch((reason) => setError(errorMessage(reason)))
+  }, [])
+  const relevantQuotes = quotes.filter((quote) => quote.purchase_request_id === requestId)
+  const selectedQuote = relevantQuotes.find((quote) => quote.id === quoteId) ?? relevantQuotes[0]
+  useEffect(() => { setQuoteId(relevantQuotes[0]?.id ?? null) }, [requestId, quotes.length])
+  const save = async () => {
+    if (!requestId || !selectedQuote) { setError('Select a request with at least one saved quote.'); return }
+    try {
+      const decision = await billwiseApi.createDecision({ purchase_request_id: requestId, selected_quote_id: selectedQuote.id, rationale: rationale || null })
+      setDecisions((current) => [decision, ...current.filter((row) => row.purchase_request_id !== requestId)])
+      setSaved(true); setError(''); onToast('Purchase decision saved to the BillWise database.')
+    } catch (reason) { setError(errorMessage(reason)) }
+  }
+  const request = requests.find((row) => row.id === requestId)
+  return <><WorkspaceHeader eyebrow="Procurement hub / purchase decision" title="Purchase decisions" description="Save the selected quote and rationale to the backend audit record." action={<Button icon={<Save size={16} />} onClick={() => { void save() }}>Save decision</Button>} /><ModuleNotice tone={error ? 'warning' : saved ? 'success' : 'info'}>{error || (saved ? 'Decision saved. It is now available in backend history and invoice verification.' : 'Choose a saved purchase request and supplier quote, then record your decision.')}</ModuleNotice><div className="decision-layout"><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Decision record" title={request?.title ?? 'No purchase request yet'} detail={request ? `Request #${request.id}` : 'Save a quotation first'} /><StatusBadge tone={saved ? 'success' : 'warning'}>{saved ? 'Saved' : 'Draft'}</StatusBadge></div><div className="decision-fields"><label>Purchase request<SelectField label="Purchase request" value={String(requestId ?? '')} onChange={(value) => { setRequestId(Number(value)); setSaved(false) }} options={requests.map((row) => String(row.id))} /></label><label>Selected supplier quote<SelectField label="Selected supplier quote" value={String(selectedQuote?.id ?? '')} onChange={(value) => { setQuoteId(Number(value)); setSaved(false) }} options={relevantQuotes.map((quote) => String(quote.id))} /></label><label className="field-wide">Selection rationale<textarea value={rationale} onChange={(event) => { setRationale(event.target.value); setSaved(false) }} rows={4} /></label></div><div className="decision-summary"><div><span>Selected quotation</span><strong>{selectedQuote ? `${selectedQuote.supplier_name} · ${displayAmount(selectedQuote.normalized_total)} normalized total` : 'No quote available'}</strong></div><Check size={18} /></div></section><section className="panel module-panel"><SectionHeading eyebrow="Workflow continuity" title="What happens next" detail="The backend decision is used for invoice checks." /><div className="workflow-steps"><WorkflowStep index="01" title="Quotation" status={relevantQuotes.length ? 'Complete' : 'Waiting'} /><WorkflowStep index="02" title="Supplier decision" status={saved ? 'Recorded' : 'Draft'} active={!saved} /><WorkflowStep index="03" title="Purchase order" status="Ready to reference" /><WorkflowStep index="04" title="Invoice verification" status="Ready" /></div><ModuleNotice>Decision history is loaded from and saved to the backend.</ModuleNotice></section></div><section className="panel module-panel"><SectionHeading eyebrow="Previous decisions" title="Decision history" detail="Persisted purchase choices and evidence-based quote savings" /><DataTable headers={['Request', 'Supplier', 'Rationale', 'Selected total', 'Quote savings']} empty="No decisions have been recorded yet.">{decisions.map((decision) => <tr key={decision.id}><td><strong>{requests.find((row) => row.id === decision.purchase_request_id)?.title ?? `Request #${decision.purchase_request_id}`}</strong><small>Decision #{decision.id}</small></td><td>{decision.supplier_name}</td><td>{decision.rationale || 'No rationale entered'}</td><td>{displayAmount(decision.selected_total)}</td><td>{displayAmount(decision.evidenced_savings)}</td></tr>)}</DataTable></section></>
 }
 
 function WorkflowStep({ index, title, status, active }: { index: string; title: string; status: string; active?: boolean }) { return <div className={cn('workflow-step', active && 'workflow-step--active')}><span>{index}</span><div><strong>{title}</strong><small>{status}</small></div><ChevronDown size={15} /></div> }
