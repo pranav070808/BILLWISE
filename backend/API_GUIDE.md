@@ -10,7 +10,7 @@ Interactive API documentation: `http://127.0.0.1:8000/docs`
 
 
 
-The API returns JSON. Financial calculations are performed by the backend. The negotiation endpoint creates a rule-based draft from saved quote evidence; it does not call an AI service.
+The API returns JSON. Financial calculations are performed by the backend. Negotiation drafts use deterministic price evidence; if OPENAI_API_KEY is configured, an optional provider can help with wording only. Drafts are never sent to suppliers.
 
 
 
@@ -346,3 +346,16 @@ The local API allows browser requests from `http://localhost:5173` and `http://1
 ### `GET /api/analytics/summary`
 
 Returns monthly selected-purchase totals, supplier activity and purchase-decision comparison values derived from SQLite records. The `quote_comparison_savings` field is the difference between the highest saved quote and the selected quote; it is a comparison benchmark, not proof of realized or recovered savings. Empty collections are returned when no corresponding records exist.
+
+
+## Document extraction
+
+### `POST /api/documents/extract`
+
+Send multipart form data with `file` (PDF, PNG or JPG, up to 10 MB) and `document_type` (`invoice` or `quote`). The API extracts text and returns suggested invoice number, supplier, totals and possible line items. These are unverified hints; review the source and enter/confirm all fields before saving a quote or verifying an invoice. Files and extracted text are not stored.
+
+Text PDFs are read directly. Image OCR requires Tesseract installed on the server. Scanned PDFs without selectable text return a manual-entry message.
+
+## Optional AI wording
+
+Set `OPENAI_API_KEY` to enable optional wording assistance for negotiation drafts. Set `OPENAI_MODEL` and `OPENAI_BASE_URL` to configure the provider. Only supplier/item names and saved price evidence needed for the draft are sent to the configured provider. Price calculations stay deterministic, and no supplier message is sent. If the provider is missing or unavailable, the endpoint returns its deterministic fallback draft.
