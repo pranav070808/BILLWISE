@@ -66,47 +66,70 @@ def create_and_verify_invoice(payload: InvoiceCreate):
         )
 
         findings = []
-        expected_by_name = {row["item_name"].strip().casefold(): row for row in expected_items}
-        billed_by_name = {item.item_name.strip().casefold(): item for item in payload.items}
+        expected_by_name = {}
+        for row in expected_items:
+            key = row["item_name"].strip().casefold()
+            aggregate = expected_by_name.setdefault(
+                key,
+                {"item_name": row["item_name"], "quantity": 0.0, "amount": 0.0},
+            )
+            aggregate["quantity"] += float(row["quantity"])
+            aggregate["amount"] += float(row["quantity"]) * float(row["unit_price"])
+
+        billed_by_name = {}
+        for item in payload.items:
+            key = item.item_name.strip().casefold()
+            aggregate = billed_by_name.setdefault(
+                key,
+                {"item_name": item.item_name, "quantity": 0.0, "amount": 0.0},
+            )
+            aggregate["quantity"] += float(item.quantity)
+            aggregate["amount"] += float(item.quantity) * float(item.unit_price)
 
         for key, expected in expected_by_name.items():
             billed = billed_by_name.get(key)
+            expected_quantity = float(expected["quantity"])
+            expected_amount = round(float(expected["amount"]), 2)
+            expected_unit_price = expected_amount / expected_quantity
             if billed is None:
                 findings.append({
                     "finding_type": "Missing item",
                     "severity": "High",
                     "description": f"{expected['item_name']} was on the approved quote but is absent from the invoice.",
-                    "financial_impact": round(float(expected["quantity"]) * float(expected["unit_price"]), 2),
+                    "financial_impact": round(expected_amount, 2),
                 })
                 continue
 
-            quantity_delta = round(float(billed.quantity) - float(expected["quantity"]), 4)
+            billed_quantity = float(billed["quantity"])
+            billed_amount = round(float(billed["amount"]), 2)
+            billed_unit_price = billed_amount / billed_quantity
+            quantity_delta = round(billed_quantity - expected_quantity, 4)
             if quantity_delta != 0:
-                impact = round(quantity_delta * float(expected["unit_price"]), 2)
+                impact = round(quantity_delta * expected_unit_price, 2)
                 findings.append({
                     "finding_type": "Quantity mismatch",
                     "severity": "High" if impact > 0 else "Medium",
-                    "description": f"{expected['item_name']}: approved quantity {expected['quantity']}, invoiced quantity {billed.quantity}.",
+                    "description": f"{expected['item_name']}: approved quantity {expected_quantity:g}, invoiced quantity {billed_quantity:g} across all invoice lines.",
                     "financial_impact": impact,
                 })
 
-            price_delta = round(float(billed.unit_price) - float(expected["unit_price"]), 2)
+            price_delta = round(billed_unit_price - expected_unit_price, 2)
             if price_delta != 0:
-                impact = round(price_delta * float(billed.quantity), 2)
+                impact = round(price_delta * billed_quantity, 2)
                 findings.append({
                     "finding_type": "Unit price mismatch",
                     "severity": "High" if impact > 0 else "Low",
-                    "description": f"{expected['item_name']}: approved unit price {expected['unit_price']}, invoiced unit price {billed.unit_price}.",
+                    "description": f"{expected['item_name']}: approved weighted unit price {expected_unit_price:.2f}, invoiced weighted unit price {billed_unit_price:.2f} across all invoice lines.",
                     "financial_impact": impact,
                 })
 
         for key, billed in billed_by_name.items():
             if key not in expected_by_name:
-                impact = round(float(billed.quantity) * float(billed.unit_price), 2)
+                impact = round(float(billed["amount"]), 2)
                 findings.append({
                     "finding_type": "Unexpected item",
                     "severity": "High",
-                    "description": f"{billed.item_name} appears on the invoice but not on the approved quote.",
+                    "description": f"{billed['item_name']} appears on the invoice but not on the approved quote.",
                     "financial_impact": impact,
                 })
 
