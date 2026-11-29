@@ -79,6 +79,23 @@ class BillWiseAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "healthy")
 
+    def test_shared_access_token_protects_api_data(self):
+        with patch.dict(os.environ, {"BILLWISE_ACCESS_TOKEN": "team-demo-code"}):
+            status = self.client.get("/api/access/status")
+            self.assertEqual(status.status_code, 200)
+            self.assertTrue(status.json()["required"])
+
+            denied = self.client.get("/api/quotes")
+            self.assertEqual(denied.status_code, 401)
+
+            headers = {"Authorization": "Bearer team-demo-code"}
+            authorized = self.client.get("/api/quotes", headers=headers)
+            self.assertEqual(authorized.status_code, 200, authorized.text)
+
+            check = self.client.get("/api/access/check", headers=headers)
+            self.assertEqual(check.status_code, 200)
+            self.assertTrue(check.json()["authorized"])
+
     def test_quote_total_and_supplier_comparison(self):
         quote_a = self.create_quote(
             title="Test chairs",
@@ -500,7 +517,6 @@ class BillWiseAPITests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-
     def test_analytics_summary_uses_saved_decisions(self):
         selected = self.create_quote(
             title="Analytics purchase",
@@ -530,7 +546,6 @@ class BillWiseAPITests(unittest.TestCase):
         self.assertEqual(len(payload["monthly_spend"]), 1)
         self.assertEqual(len(payload["suppliers"]), 2)
         self.assertEqual(len(payload["savings_history"]), 1)
-
 
     def test_document_upload_extracts_text_hints_and_requires_review(self):
         suggestions = suggest_fields(
@@ -567,6 +582,6 @@ class BillWiseAPITests(unittest.TestCase):
         self.assertEqual(sent["model"], "test-model")
         self.assertIn("Exact target unit price: ₹125.00", sent["messages"][1]["content"])
 
+
 if __name__ == "__main__":
     unittest.main()
-
