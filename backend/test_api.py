@@ -1,13 +1,18 @@
+import io
+import json
+import os
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
 import database
 import main
+from documents import suggest_fields
+from negotiation import ai_negotiation_message
 
 
 class BillWiseAPITests(unittest.TestCase):
@@ -525,6 +530,42 @@ class BillWiseAPITests(unittest.TestCase):
         self.assertEqual(len(payload["monthly_spend"]), 1)
         self.assertEqual(len(payload["suppliers"]), 2)
         self.assertEqual(len(payload["savings_history"]), 1)
+
+
+    def test_document_upload_extracts_text_hints_and_requires_review(self):
+        suggestions = suggest_fields(
+            "Supplier: Blue Peak\nInvoice No: INV-904\n"
+            "Chair 2 100.00 200.00\nShipping: 10.00\nGrand Total: ₹210.00",
+            "invoice",
+        )
+        self.assertEqual(suggestions["supplier_name"], "Blue Peak")
+        self.assertEqual(suggestions["invoice_number"], "INV-904")
+        self.assertEqual(suggestions["total_amount"], 210.0)
+        self.assertEqual(suggestions["items"][0]["item_name"], "Chair")
+
+        response = self.client.post(
+            "/api/documents/extract",
+            data={"document_type": "invoice"},
+            files={"file": ("broken.pdf", b"not a PDF", "application/pdf")},
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_optional_ai_wording_returns_provider_text_without_changing_calculation(self):
+        response_mock = MagicMock()
+        response_mock.__enter__.return_value.read.return_value = json.dumps({
+            "choices": [{"message": {"content": "Hello supplier, please review your price."}}]
+        }).encode("utf-8")
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"}), patch(
+            "negotiation.urlopen", return_value=response_mock
+        ) as mocked_urlopen:
+            result = ai_negotiation_message(
+                "Example Supplier", "Desk", "Professional", 125.0, "A competing quote is ₹125.00"
+            )
+        self.assertEqual(result, "Hello supplier, please review your price.")
+        request = mocked_urlopen.call_args.args[0]
+        sent = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(sent["model"], "test-model")
+        self.assertIn("Exact target unit price: ₹125.00", sent["messages"][1]["content"])
 
 if __name__ == "__main__":
     unittest.main()
