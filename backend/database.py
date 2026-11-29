@@ -1,7 +1,8 @@
+import os
 import sqlite3
 from pathlib import Path
 
-DATABASE_PATH = Path(__file__).resolve().parent / "billwise.db"
+DATABASE_PATH = Path(os.getenv("BILLWISE_DATABASE_PATH", Path(__file__).resolve().parent / "billwise.db"))
 
 
 def get_connection():
@@ -12,6 +13,7 @@ def get_connection():
 
 
 def init_database():
+    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as connection:
         connection.executescript(
             """
