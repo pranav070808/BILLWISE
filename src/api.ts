@@ -2,6 +2,7 @@ export type ApiQuoteItem = { item_name: string; quantity: number; unit_price: nu
 export type ApiQuote = {
   id: number
   purchase_request_id: number
+  created_at: string
   supplier_id: number
   supplier_name: string
   items: ApiQuoteItem[]
