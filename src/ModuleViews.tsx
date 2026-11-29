@@ -436,9 +436,8 @@ function TimeMachineWorkspace({ onToast }: ModuleProps) {
   useEffect(() => {
     if (rightId === null) { setEvents([]); return }
     void billwiseApi.invoiceTimeline(rightId).then((result) => {
-      const record = result as { invoice?: { invoice_number: string; invoice_total: number; supplier_name: string }; findings?: ApiFinding[] }
-      const invoice = record.invoice
-      setEvents(invoice ? [{ event_type: 'Invoice verified', description: `${invoice.invoice_number} · ${invoice.supplier_name} · ${displayAmount(invoice.invoice_total)}`, event_date: '', record_id: rightId }, ...(record.findings ?? []).map((finding) => ({ event_type: finding.finding_type, description: finding.description, event_date: finding.created_at, record_id: finding.id }))] : [])
+      const invoice = result.invoice
+      setEvents(invoice ? [{ event_type: 'Invoice verified', description: `${invoice.invoice_number} · ${invoice.supplier_name} · ${displayAmount(invoice.invoice_total)}`, event_date: '', record_id: rightId }, ...result.findings.map((finding) => ({ event_type: finding.finding_type, description: finding.description, event_date: finding.created_at, record_id: finding.id }))] : [])
       setError('')
     }).catch((reason) => setError(errorMessage(reason)))
   }, [rightId])
