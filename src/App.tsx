@@ -77,8 +77,60 @@ function App() {
   const [dashboardFindings, setDashboardFindings] = useState<ApiFinding[]>([])
   const [dashboardActivity, setDashboardActivity] = useState<Array<{ event_type: string; description: string; event_date: string; record_id: number }> | null>(null)
   const [dashboardApiError, setDashboardApiError] = useState('')
+  const [accessReady, setAccessReady] = useState(false)
+  const [accessRequired, setAccessRequired] = useState(false)
+  const [accessGranted, setAccessGranted] = useState(false)
+  const [accessCode, setAccessCode] = useState('')
+  const [accessError, setAccessError] = useState('')
 
   const allItems = getAllNavItems()
+
+  useEffect(() => {
+    let active = true
+    const loadAccessStatus = async () => {
+      try {
+        const status = await billwiseApi.accessStatus()
+        if (!active) return
+        setAccessRequired(status.required)
+        if (!status.required) {
+          setAccessGranted(true)
+          return
+        }
+        const savedToken = window.localStorage.getItem('billwise.accessToken')
+        if (!savedToken) return
+        try {
+          await billwiseApi.checkAccess()
+          if (active) setAccessGranted(true)
+        } catch {
+          window.localStorage.removeItem('billwise.accessToken')
+        }
+      } catch {
+        // Preserve the local/offline screen; the dashboard reports API availability.
+        if (active) setAccessGranted(true)
+      } finally {
+        if (active) setAccessReady(true)
+      }
+    }
+    void loadAccessStatus()
+    return () => { active = false }
+  }, [])
+
+  const unlockWorkspace = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const candidate = accessCode.trim()
+    if (!candidate) { setAccessError('Enter the workspace access code.'); return }
+    window.localStorage.setItem('billwise.accessToken', candidate)
+    try {
+      await billwiseApi.checkAccess()
+      setAccessRequired(true)
+      setAccessGranted(true)
+      setAccessError('')
+      setAccessCode('')
+    } catch {
+      window.localStorage.removeItem('billwise.accessToken')
+      setAccessError('That access code was not accepted. Try again.')
+    }
+  }
 
   useEffect(() => {
     const handlePopState = () => {
@@ -92,6 +144,7 @@ function App() {
   }, [])
 
   useEffect(() => {
+    if (!accessGranted) return
     void Promise.all([billwiseApi.dashboard(), billwiseApi.activity(), billwiseApi.analytics(), billwiseApi.findings()])
       .then(([summary, recent, analytics, findings]) => {
         setDashboardSummary(summary)
@@ -101,7 +154,7 @@ function App() {
         setDashboardApiError('')
       })
       .catch((reason) => setDashboardApiError(reason instanceof Error ? reason.message : 'Dashboard API is unavailable.'))
-  }, [])
+  }, [accessGranted])
 
   const navigationAliases: Record<string, string> = {
     '/procurement/quote-management': '/procurement/quotations',
@@ -159,6 +212,9 @@ function App() {
   const originalScenario = 41200
   const alternativeScenario = scenarioQuantity * scenarioPrice + scenarioShipping - scenarioDiscount
   const scenarioDifference = originalScenario - alternativeScenario
+
+  if (!accessReady) return <main className="access-gate"><div className="access-gate__card"><BrandMark /><p>Connecting to your BillWise workspace…</p></div></main>
+  if (accessRequired && !accessGranted) return <main className="access-gate"><form className="access-gate__card" onSubmit={(event) => { void unlockWorkspace(event) }}><BrandMark /><span className="access-gate__eyebrow">Private team workspace</span><h1>Enter your workspace code</h1><p>Use the shared access code configured by your team. Your browser will remember it until you lock the workspace.</p><label>Access code<input type="password" autoComplete="current-password" value={accessCode} onChange={(event) => setAccessCode(event.target.value)} required /></label>{accessError && <p className="access-gate__error" role="alert">{accessError}</p>}<button type="submit" className="btn btn--primary btn--md">Open BillWise</button></form></main>
 
   return (
     <div className="app-shell">
