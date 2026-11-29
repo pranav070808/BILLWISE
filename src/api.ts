@@ -108,6 +108,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   const headers = new Headers(init?.headers)
   if (!(init?.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  const accessToken = window.localStorage.getItem('billwise.accessToken')
+  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
   try {
     response = await fetch(`${API_BASE}${path}`, { ...init, headers })
   } catch {
@@ -130,6 +132,8 @@ const json = (method: string, body: unknown): RequestInit => ({
 })
 
 export const billwiseApi = {
+  accessStatus: () => request<{ required: boolean }>('/api/access/status'),
+  checkAccess: () => request<{ authorized: boolean }>('/api/access/check'),
   health: () => request<{ status: string; service: string }>('/api/health'),
   dashboard: () => request<DashboardSummary>('/api/dashboard/summary'),
   analytics: () => request<BusinessAnalytics>('/api/analytics/summary'),
