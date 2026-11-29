@@ -103,7 +103,7 @@ export const billwiseApi = {
   priceHistory: (item: string) => request<{ item_name: string; price_count: number; history: Array<Record<string, unknown>>; lowest_historical_unit_price: number | null }>(`/api/price-memory/history?item_name=${encodeURIComponent(item)}`),
   priceComparison: (item: string) => request<{ item_name: string; supplier_count: number; best_current_price: number | null; suppliers: Array<Record<string, unknown>> }>(`/api/price-memory/comparison?item_name=${encodeURIComponent(item)}`),
   purchaseTimeline: (id: number) => request<{ purchase_request: Record<string, unknown>; event_count: number; events: Array<Record<string, unknown>> }>(`/api/timeline/purchase-requests/${id}`),
-  invoiceTimeline: (id: number) => request<{ invoice: Record<string, unknown>; finding_count: number; findings: ApiFinding[] }>(`/api/timeline/invoices/${id}`),
+  invoiceTimeline: (id: number) => request<{ invoice: { id: number; invoice_number: string; invoice_total: number; status: string; created_at: string; supplier_name: string; purchase_request_id: number; purchase_title: string }; finding_count: number; findings: ApiFinding[] }>(`/api/timeline/invoices/${id}`),
   runSimulation: (body: unknown) => request<Record<string, unknown>>('/api/simulator/run', json('POST', body)),
   simulations: () => request<Array<Record<string, unknown>>>('/api/simulator'),
   negotiationDrafts: () => request<Array<Record<string, unknown>>>('/api/negotiation/drafts'),
