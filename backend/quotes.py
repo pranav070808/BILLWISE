@@ -21,6 +21,7 @@ def quote_response(connection, quote_id: int) -> dict:
             q.discount_amount,
             q.normalized_total,
             q.status,
+            s.id AS supplier_id,
             s.name AS supplier_name
         FROM quotes q
         JOIN suppliers s ON s.id = q.supplier_id
@@ -52,6 +53,7 @@ def quote_response(connection, quote_id: int) -> dict:
     return {
         "id": quote["id"],
         "purchase_request_id": quote["purchase_request_id"],
+        "supplier_id": quote["supplier_id"],
         "supplier_name": quote["supplier_name"],
         "items": items,
         "items_subtotal": money(sum(item["line_total"] for item in items)),
