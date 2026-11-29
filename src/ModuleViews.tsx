@@ -33,7 +33,7 @@ import {
 } from 'lucide-react'
 import { Button, Eyebrow, Modal, Notice, SectionHeading, SelectField, StatusBadge, TinyLegend, cn } from './components'
 import { formatCompactCurrency, formatCurrency, savingsTrend } from './data'
-import { billwiseApi, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiQuote, type PurchaseRequest } from './api'
+import { billwiseApi, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiInvoiceTimeline, type ApiQuote, type PurchaseRequest } from './api'
 import { createQuoteId, displayAmount, historicalInvoices, invoiceRecords, leakRecords, lineTotal, priceMemory, quoteRecords, quoteTotal, uniqueValues, type InvoiceRecord, type QuoteRecord } from './moduleData'
 
 type Toast = (message: string) => void
@@ -355,14 +355,14 @@ function verificationStatusFor(invoice: InvoiceRecord): InvoiceRecord['status'] 
 function VerificationWorkspace({ onToast }: ModuleProps) {
   const [invoices, setInvoices] = useState<ApiInvoice[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
-  const [details, setDetails] = useState<{ invoice?: Record<string, unknown>; findings?: ApiFinding[] } | null>(null)
+  const [details, setDetails] = useState<ApiInvoiceTimeline | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
     void billwiseApi.invoices().then((rows) => { setInvoices(rows); setSelectedId(rows[0]?.id ?? null); setError('') }).catch((reason) => setError(errorMessage(reason)))
   }, [])
   useEffect(() => {
     if (selectedId === null) { setDetails(null); return }
-    void billwiseApi.invoiceTimeline(selectedId).then((row) => setDetails(row as { invoice?: Record<string, unknown>; findings?: ApiFinding[] })).catch((reason) => setError(errorMessage(reason)))
+    void billwiseApi.invoiceTimeline(selectedId).then(setDetails).catch((reason) => setError(errorMessage(reason)))
   }, [selectedId])
   const findings = details?.findings ?? []
   const current = invoices.find((invoice) => invoice.id === selectedId)
@@ -437,7 +437,7 @@ function TimeMachineWorkspace({ onToast }: ModuleProps) {
     if (rightId === null) { setEvents([]); return }
     void billwiseApi.invoiceTimeline(rightId).then((result) => {
       const invoice = result.invoice
-      setEvents(invoice ? [{ event_type: 'Invoice verified', description: `${invoice.invoice_number} · ${invoice.supplier_name} · ${displayAmount(invoice.invoice_total)}`, event_date: '', record_id: rightId }, ...result.findings.map((finding) => ({ event_type: finding.finding_type, description: finding.description, event_date: finding.created_at, record_id: finding.id }))] : [])
+      setEvents([{ event_type: 'Invoice verified', description: `${invoice.invoice_number} · ${invoice.supplier_name} · ${displayAmount(invoice.invoice_total)}`, event_date: invoice.created_at, record_id: rightId }, ...result.findings.map((finding) => ({ event_type: finding.finding_type, description: finding.description, event_date: finding.created_at, record_id: finding.id }))])
       setError('')
     }).catch((reason) => setError(errorMessage(reason)))
   }, [rightId])
