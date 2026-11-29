@@ -10,6 +10,7 @@ from timeline import router as timeline_router
 from simulator import router as simulator_router
 from negotiation import router as negotiation_router
 from dashboard import router as dashboard_router
+from analytics import router as analytics_router
 
 
 init_database()
@@ -40,6 +41,7 @@ app.include_router(timeline_router)
 app.include_router(simulator_router)
 app.include_router(negotiation_router)
 app.include_router(dashboard_router)
+app.include_router(analytics_router)
 
 
 @app.get("/")
