@@ -4,7 +4,7 @@ on:
   push:
     branches: [integration]
   pull_request:
-    branches: [integration]
+    branches: [main, integration]
 
 jobs:
   frontend:
