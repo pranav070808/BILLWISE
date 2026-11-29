@@ -83,6 +83,11 @@ def access_status():
     return {"required": bool(os.getenv("BILLWISE_ACCESS_TOKEN", "").strip())}
 
 
+@app.get("/api/access/check")
+def access_check():
+    return {"authorized": True}
+
+
 @app.get("/api/health")
 def health_check():
     return {"status": "healthy", "service": "BillWise API"}
