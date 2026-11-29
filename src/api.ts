@@ -81,12 +81,33 @@ export type BusinessAnalytics = {
   savings_history: Array<{ id: number; purchase_request_id: number; purchase_title: string; supplier_name: string; selected_total: number; quote_comparison_savings: number; created_at: string }>
 }
 
+export type DocumentSuggestedFields = {
+  document_type: 'invoice' | 'quote'
+  invoice_number: string | null
+  supplier_name: string | null
+  total_amount: number | null
+  subtotal: number | null
+  tax_amount: number | null
+  shipping_cost: number | null
+  discount_amount: number | null
+  items: Array<{ item_name: string; quantity: number; unit_price: number }>
+}
+export type DocumentExtraction = {
+  filename: string
+  document_type: 'invoice' | 'quote'
+  source_text: string
+  suggested_fields: DocumentSuggestedFields
+  warnings: string[]
+  requires_human_review: boolean
+  stored: boolean
+}
+
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
   const headers = new Headers(init?.headers)
-  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (!(init?.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   try {
     response = await fetch(`${API_BASE}${path}`, { ...init, headers })
   } catch {
@@ -133,4 +154,10 @@ export const billwiseApi = {
   simulations: () => request<Array<Record<string, unknown>>>('/api/simulator'),
   negotiationDrafts: () => request<Array<Record<string, unknown>>>('/api/negotiation/drafts'),
   createNegotiationDraft: (body: unknown) => request<Record<string, unknown>>('/api/negotiation/draft', json('POST', body)),
+  extractDocument: (file: File, documentType: 'invoice' | 'quote') => {
+    const body = new FormData()
+    body.append('file', file)
+    body.append('document_type', documentType)
+    return request<DocumentExtraction>('/api/documents/extract', { method: 'POST', body })
+  },
 }
