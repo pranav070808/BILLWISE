@@ -33,7 +33,7 @@ import {
 } from 'lucide-react'
 import { Button, Eyebrow, Modal, Notice, SectionHeading, SelectField, StatusBadge, TinyLegend, cn } from './components'
 import { formatCompactCurrency, formatCurrency, savingsTrend } from './data'
-import { billwiseApi, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiInvoiceTimeline, type ApiQuote, type PurchaseRequest } from './api'
+import { billwiseApi, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiInvoiceTimeline, type ApiQuote, type BusinessAnalytics, type PurchaseRequest } from './api'
 import { createQuoteId, displayAmount, historicalInvoices, invoiceRecords, leakRecords, lineTotal, priceMemory, quoteRecords, quoteTotal, uniqueValues, type InvoiceRecord, type QuoteRecord } from './moduleData'
 
 type Toast = (message: string) => void
@@ -691,18 +691,88 @@ function CopilotWorkspace({ onToast }: ModuleProps) {
 function CopilotEvidence({ label, value, note, highlight = false }: { label: string; value: string; note: string; highlight?: boolean }) { return <div className={cn('copilot-evidence-item', highlight && 'copilot-evidence-item--highlight')}><span>{label}</span><strong>{value}</strong><small>{note}</small></div> }
 
 function InsightsWorkspace({ path, onToast }: { path: string } & ModuleProps) {
-  const pages: Record<string, { eyebrow: string; title: string; description: string }> = {
-    '/insights/reports': { eyebrow: 'Business insights / financial reports', title: 'Financial reports', description: 'Prepare a concise review pack from the procurement and savings records in this demo workspace.' },
-    '/insights/analytics': { eyebrow: 'Business insights / procurement analytics', title: 'Procurement analytics', description: 'Explore purchasing patterns, supplier concentration and monthly movement.' },
-    '/insights/savings': { eyebrow: 'Business insights / value captured', title: 'Savings history', description: 'Separate opportunity scope from verified value and follow the capture trend over time.' },
-    '/insights/suppliers': { eyebrow: 'Business insights / supplier intelligence', title: 'Supplier insights', description: 'Review partner concentration, delivery context and the signals worth revisiting.' },
+  const [data, setData] = useState<BusinessAnalytics | null>(null)
+  const [period, setPeriod] = useState('Last 6 months')
+  const [search, setSearch] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    void billwiseApi.analytics()
+      .then((result) => { setData(result); setError('') })
+      .catch((reason) => setError(errorMessage(reason)))
+      .finally(() => setLoading(false))
+  }, [])
+  const pageInfo: Record<string, { eyebrow: string; title: string; description: string }> = {
+    '/insights/reports': { eyebrow: 'Business insights / financial reports', title: 'Financial reports', description: 'Review actual quotes, recorded decisions, invoices and discrepancy findings.' },
+    '/insights/analytics': { eyebrow: 'Business insights / procurement analytics', title: 'Procurement analytics', description: 'Explore recorded purchase spend and supplier activity.' },
+    '/insights/savings': { eyebrow: 'Business insights / quote comparisons', title: 'Savings history', description: 'Review quote comparison differences attached to saved purchase decisions.' },
+    '/insights/suppliers': { eyebrow: 'Business insights / supplier intelligence', title: 'Supplier insights', description: 'Review supplier quote, purchase and invoice counts from BillWise records.' },
   }
-  const content = pages[path] ?? pages['/insights/analytics']
-  const exportView = () => onToast(`${content.title} export prepared as a frontend demo.`)
-  if (path === '/insights/reports') return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export report</Button>} /><ModuleNotice>Report values are compiled from the same illustrative workspace records. No accounting connection or scheduled report is active.</ModuleNotice><MetricTiles items={[{ label: 'Reporting period', value: 'Nov 2026', meta: 'Last 30 days' }, { label: 'Procurement spend', value: '₹3.14L', meta: 'Before tax' }, { label: 'Verified savings', value: '₹56,000', meta: 'Captured value', tone: 'green' }, { label: 'Open review signals', value: '13', meta: 'Needs context', tone: 'amber' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Report sections" title="November review pack" detail="A concise set of sections for a business review" /><Button variant="secondary" size="sm" onClick={() => onToast('Report section order saved for this demo session.')}>Save view</Button></div><DataTable headers={['Section', 'What it covers', 'Status']}><tr><td><strong>Spend overview</strong></td><td>Monthly expenditure and procurement movement</td><td><StatusBadge tone="success">Ready</StatusBadge></td></tr><tr><td><strong>Savings summary</strong></td><td>Potential scope versus verified value</td><td><StatusBadge tone="success">Ready</StatusBadge></td></tr><tr><td><strong>Review appendix</strong></td><td>Six evidence-backed leakage signals</td><td><StatusBadge tone="warning">Review</StatusBadge></td></tr></DataTable></section></>
-  if (path === '/insights/savings') return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export savings view</Button>} /><ModuleNotice tone="success">Verified savings are captured value, while ₹78,000 remains the broader 13-finding opportunity scope. These measures are intentionally kept separate.</ModuleNotice><MetricTiles items={[{ label: 'Potential scope', value: '₹78,000', meta: '13 findings', tone: 'amber' }, { label: 'Verified savings', value: '₹56,000', meta: 'Captured value', tone: 'green' }, { label: 'Capture rate', value: '72%', meta: 'Verified / potential' }, { label: 'Latest month', value: '₹56,000', meta: 'November verified' }]} /><section className="panel module-panel"><SectionHeading eyebrow="Value movement" title="Potential versus verified" detail="Monthly demonstration figures" /><div className="savings-bars savings-bars--insights">{savingsTrend.map((item) => <div className="savings-bar-group" key={item.label}><div className="bar-pair"><span className="bar bar--potential" style={{ height: `${(item.potential / 80000) * 100}%` }} /><span className="bar bar--verified" style={{ height: `${(item.verified / 80000) * 100}%` }} /></div><span>{item.label}</span></div>)}</div><div className="panel__footer savings-legend"><span><TinyLegend color="#c7d4dc">Potential savings</TinyLegend><TinyLegend color="#3f765f">Verified savings</TinyLegend></span><button className="panel-link" onClick={() => onToast('Savings movement is already filtered to the current sample period.')}>Review methodology <ArrowRight size={14} /></button></div></section></>
-  if (path === '/insights/suppliers') return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export supplier view</Button>} /><ModuleNotice>Supplier insights summarize sample procurement records. They are not supplier ratings or live performance measurements.</ModuleNotice><MetricTiles items={[{ label: 'Active suppliers', value: '06', meta: 'Current sample' }, { label: 'Largest relationship', value: '31%', meta: 'Vertex Office share' }, { label: 'Stable partners', value: '01', meta: 'Based on sample signals', tone: 'green' }, { label: 'Needs review', value: '02', meta: 'Context required', tone: 'amber' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Partner overview" title="Supplier context" detail="Spend share and review signals" /><button className="toolbar-filter" onClick={() => onToast('Supplier filters are available in this demo view.')}>Filter <Filter size={14} /></button></div><DataTable headers={['Supplier', 'Spend share', 'Records', 'Signal', 'Next step']}><tr><td><strong>Vertex Office</strong></td><td>31% · ₹1.24L</td><td>08</td><td><StatusBadge tone="success">Stable</StatusBadge></td><td>Maintain context</td></tr><tr><td><strong>Northstar Tech</strong></td><td>23% · ₹92k</td><td>05</td><td><StatusBadge tone="warning">Review</StatusBadge></td><td>Check price movement</td></tr><tr><td><strong>Morrow Logistics</strong></td><td>18% · ₹71k</td><td>04</td><td><StatusBadge tone="warning">Review</StatusBadge></td><td>Reconcile freight</td></tr><tr><td><strong>Asteria Supplies</strong></td><td>14% · ₹56k</td><td>03</td><td><StatusBadge tone="neutral">Watch</StatusBadge></td><td>Keep comparing</td></tr></DataTable></section></>
-  return <><WorkspaceHeader eyebrow={content.eyebrow} title={content.title} description={content.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Export analytics</Button>} /><ModuleNotice>Analytics values are calculated from the local sample records and are intended to help explain the procurement workflow.</ModuleNotice><MetricTiles items={[{ label: 'Procurement spend', value: '₹24.8L', meta: 'Year to date' }, { label: 'Top supplier share', value: '31%', meta: 'Vertex Office' }, { label: 'Potential savings', value: '₹78,000', meta: 'Broader scope', tone: 'amber' }, { label: 'Verified savings', value: '₹56,000', meta: 'Captured value', tone: 'green' }]} /><div className="insights-grid"><section className="panel module-panel"><SectionHeading eyebrow="Monthly pulse" title="Procurement movement" detail="Relative sample spend by month" /><div className="insight-bars">{[38, 48, 44, 62, 55, 72, 64, 81].map((value, index) => <div className="insight-bar" key={index}><span style={{ height: `${value}%` }} /><small>{['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov'][index]}</small></div>)}</div><button className="panel-link" onClick={() => onToast('Monthly pattern detail opened in the demo workspace.')}>Inspect pattern <ArrowRight size={14} /></button></section><section className="panel module-panel"><SectionHeading eyebrow="Decision notes" title="Signals worth context" detail="A short list for the next review" /><div className="insight-notes"><InsightNote icon={<ArrowUpRight size={16} />} title="Northstar pricing moved up" detail="Network switch pricing is 28.4% above the earlier matched invoice." tone="warning" /><InsightNote icon={<Target size={16} />} title="Vertex remains preferred" detail="The selected chair quote is ₹2,500 below the alternative before tax." tone="success" /><InsightNote icon={<History size={16} />} title="Review recurring freight" detail="Morrow Logistics has two overlapping service windows to reconcile." tone="info" /></div></section></div></>
+  const page = pageInfo[path] ?? pageInfo['/insights/analytics']
+  const summary = data?.summary
+  const monthLimit = period === 'All months' ? data?.monthly_spend.length ?? 0 : period === 'Last 12 months' ? 12 : 6
+  const monthly = (data?.monthly_spend ?? []).slice(-monthLimit)
+  const filteredSavings = (data?.savings_history ?? []).filter((row) => (period === 'All months' || row.created_at.slice(0, 7) >= (monthly[0]?.month ?? '9999-99')) && (row.purchase_title + ' ' + row.supplier_name).toLowerCase().includes(search.toLowerCase()))
+  const filteredSuppliers = (data?.suppliers ?? []).filter((row) => (row.supplier_name).toLowerCase().includes(search.toLowerCase()))
+  const maxSpend = Math.max(1, ...monthly.map((row) => row.selected_spend))
+  const exportView = () => { window.print(); onToast('Print dialog opened. Choose Save as PDF to export this report.') }
+  const notice = error || (loading ? 'Loading saved BillWise records…' : 'Figures below are calculated from records stored in the BillWise database.')
+  if (path === '/insights/reports') return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print report</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice}</ModuleNotice>
+    <div className="memory-controls"><label>Period<SelectField label="Report period" value={period} onChange={setPeriod} options={['Last 6 months', 'Last 12 months', 'All months']} /></label></div>
+    <MetricTiles items={[
+      { label: 'Selected purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: 'Recorded decisions' },
+      { label: 'Quote comparison difference', value: displayAmount(summary?.quote_comparison_savings ?? 0), meta: 'Decision benchmark', tone: 'blue' },
+      { label: 'Invoices recorded', value: String(summary?.total_invoices ?? 0), meta: 'Saved in BillWise' },
+      { label: 'Open findings', value: String(summary?.open_findings ?? 0), meta: displayAmount(summary?.money_at_risk ?? 0) + ' positive exposure', tone: 'amber' },
+    ]} />
+    <section className="panel module-panel"><SectionHeading eyebrow="Recorded purchase activity" title="Monthly report" detail="Purchase totals reflect recorded supplier decisions." /><DataTable headers={['Month', 'Decisions', 'Selected spend', 'Quote comparison difference']} empty={loading ? 'Loading report data…' : 'No purchase decisions have been recorded yet.'}>
+      {monthly.map((row) => <tr key={row.month}><td>{row.month}</td><td>{row.purchase_count}</td><td>{displayAmount(row.selected_spend)}</td><td>{displayAmount(row.quote_comparison_savings)}</td></tr>)}
+    </DataTable></section>
+  </>
+  if (path === '/insights/savings') return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print savings history</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice} Quote comparison differences are benchmarks, not proof of realized or recovered savings.</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Recorded decisions', value: String(summary?.purchase_decisions ?? 0), meta: 'Saved choices' },
+      { label: 'Quote comparison difference', value: displayAmount(summary?.quote_comparison_savings ?? 0), meta: 'Highest quote versus selected quote', tone: 'blue' },
+      { label: 'Selected purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: 'Recorded decisions' },
+      { label: 'Invoices needing review', value: String(summary?.pending_invoices ?? 0), meta: 'Not counted as savings', tone: 'amber' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Decision evidence" title="Saved quote comparisons" detail="Each row comes from a purchase decision and its selected supplier quote." /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Purchase request', 'Selected supplier', 'Selected total', 'Quote comparison difference', 'Recorded']} empty={loading ? 'Loading saved decisions…' : 'No purchase decisions have been recorded yet.'}>
+      {filteredSavings.map((row) => <tr key={row.id}><td><strong>{row.purchase_title}</strong><small>Request #{row.purchase_request_id}</small></td><td>{row.supplier_name}</td><td>{displayAmount(row.selected_total)}</td><td>{displayAmount(row.quote_comparison_savings)}</td><td>{row.created_at}</td></tr>)}
+    </DataTable></section>
+  </>
+  if (path === '/insights/suppliers') return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print supplier report</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice} Counts show recorded activity; they are not supplier quality ratings.</ModuleNotice>
+    <MetricTiles items={[
+      { label: 'Suppliers with quotes', value: String(summary?.suppliers_tracked ?? 0), meta: 'Saved suppliers' },
+      { label: 'Recorded purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: 'Selected quotes' },
+      { label: 'Supplier quote records', value: String(summary?.total_quotes ?? 0), meta: 'All saved quotes' },
+      { label: 'Open invoice findings', value: String(summary?.open_findings ?? 0), meta: 'Across all suppliers', tone: 'amber' },
+    ]} />
+    <section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Supplier records" title="Saved supplier activity" detail="Purchases and invoice counts are taken from stored records." /></div><Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Supplier', 'Quotes', 'Decisions', 'Selected spend', 'Invoices', 'Open findings']} empty={loading ? 'Loading supplier activity…' : 'No supplier quote records yet.'}>
+      {filteredSuppliers.map((row) => <tr key={row.supplier_id}><td><strong>{row.supplier_name}</strong></td><td>{row.quote_count}</td><td>{row.decision_count}</td><td>{displayAmount(row.selected_spend)}</td><td>{row.invoice_count}</td><td>{row.open_findings}</td></tr>)}
+    </DataTable></section>
+  </>
+  return <>
+    <WorkspaceHeader eyebrow={page.eyebrow} title={page.title} description={page.description} action={<Button icon={<DownloadIcon />} onClick={exportView}>Print analytics</Button>} />
+    <ModuleNotice tone={error ? 'warning' : 'info'}>{notice} Months without recorded purchase decisions are not shown.</ModuleNotice>
+    <div className="memory-controls"><label>Period<SelectField label="Analytics period" value={period} onChange={setPeriod} options={['Last 6 months', 'Last 12 months', 'All months']} /></label></div>
+    <MetricTiles items={[
+      { label: 'Selected purchase spend', value: displayAmount(summary?.selected_spend ?? 0), meta: String(summary?.purchase_decisions ?? 0) + ' decisions' },
+      { label: 'Supplier participation', value: String(summary?.suppliers_tracked ?? 0), meta: String(summary?.total_quotes ?? 0) + ' quotes' },
+      { label: 'Quote comparison difference', value: displayAmount(summary?.quote_comparison_savings ?? 0), meta: 'Decision benchmark', tone: 'blue' },
+      { label: 'Open discrepancy exposure', value: displayAmount(summary?.money_at_risk ?? 0), meta: String(summary?.open_findings ?? 0) + ' findings', tone: 'amber' },
+    ]} />
+    <div className="insights-grid"><section className="panel module-panel"><SectionHeading eyebrow="Recorded purchase spend" title="Monthly movement" detail="Totals by purchase-decision month" />
+      {monthly.length ? <div className="insight-bars">{monthly.map((row) => <div className="insight-bar" key={row.month}><span style={{ height: Math.max(3, (row.selected_spend / maxSpend) * 100) + '%' }} /><small>{row.month}</small></div>)}</div> : <div className="empty-state"><BarChart3 size={18} /><strong>No purchase activity yet</strong><span>Record decisions from saved supplier comparisons to populate analytics.</span></div>}
+    </section><section className="panel module-panel"><SectionHeading eyebrow="Supplier activity" title="Recorded suppliers" detail="Based on saved quotes, decisions and invoices." /><DataTable headers={['Supplier', 'Quotes', 'Decisions', 'Selected spend']} empty={loading ? 'Loading supplier activity…' : 'No supplier records yet.'}>
+      {(data?.suppliers ?? []).slice(0, 6).map((row) => <tr key={row.supplier_id}><td>{row.supplier_name}</td><td>{row.quote_count}</td><td>{row.decision_count}</td><td>{displayAmount(row.selected_spend)}</td></tr>)}
+    </DataTable></section></div>
+  </>
 }
 
 function InsightNote({ icon, title, detail, tone }: { icon: ReactNode; title: string; detail: string; tone: string }) { return <div className="insight-note"><span className={`insight-note__icon insight-note__icon--${tone}`}>{icon}</span><div><strong>{title}</strong><span>{detail}</span></div><ArrowRight size={14} /></div> }
