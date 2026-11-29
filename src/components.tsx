@@ -96,7 +96,7 @@ export function SupplierBars({ data, onSelect }: { data: Array<{ name: string; a
   return <div className="supplier-bars">{data.map((supplier) => <button type="button" className="supplier-row" key={supplier.name} onClick={() => onSelect(supplier.name)}><div className="supplier-row__heading"><span>{supplier.name}</span><strong>{formatCompactCurrency(supplier.amount)}</strong></div><div className="supplier-row__track"><span className={cn('supplier-row__fill', `fill--${supplier.tone}`)} style={{ width: `${supplier.share}%` }} /></div><span className="supplier-row__share">{supplier.share}% of spend</span></button>)}</div>
 }
 
-export function SearchField({ value, onChange, placeholder = 'Search across BillWise' }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
+export function SearchField({ value, onChange, placeholder = 'Search dashboard activity' }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
   return <label className="search-field"><Search size={17} /><input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} /><kbd>⌘ K</kbd></label>
 }
 

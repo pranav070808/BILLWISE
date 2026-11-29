@@ -264,35 +264,279 @@ function TimeMachineWorkspace({ onToast }: ModuleProps) {
 
 function HistoricalCard({ invoice, label, current = false }: { invoice: typeof historicalInvoices[number]; label: string; current?: boolean }) { return <div className={cn('historical-card', current && 'historical-card--current')}><div><Eyebrow>{label}</Eyebrow><strong>{invoice.id}</strong></div><span>{invoice.date}</span><span>{invoice.supplier}</span><strong className="historical-card__total">{displayAmount(invoice.total)}</strong><small>{invoice.item} · {invoice.status}</small></div> }
 
+type SimulatorReference = {
+  quantity: number
+  unitPrice: number
+  shipping: number
+  discount: number
+  taxRate: number
+  source: string
+}
+
+function findSimulatorReference(supplier: string, item: string): SimulatorReference | undefined {
+  const invoice = invoiceRecords.find((record) => record.supplier === supplier && record.item === item)
+  if (invoice) {
+    return {
+      quantity: invoice.quantity,
+      unitPrice: invoice.unitPrice,
+      shipping: invoice.shipping,
+      discount: invoice.discount,
+      taxRate: invoice.taxRate,
+      source: 'Invoice ' + invoice.id,
+    }
+  }
+
+  const quote = quoteRecords.find((record) => record.supplier === supplier && record.item === item)
+  if (quote) {
+    return {
+      quantity: quote.quantity,
+      unitPrice: quote.unitPrice,
+      shipping: quote.shipping,
+      discount: quote.discount,
+      taxRate: quote.taxRate,
+      source: 'Quotation ' + quote.id,
+    }
+  }
+
+  return undefined
+}
+
+const simulatorItems = uniqueValues([
+  ...invoiceRecords.map((record) => record.item),
+  ...quoteRecords.map((record) => record.item),
+])
+
 function SimulatorWorkspace({ onToast }: ModuleProps) {
+  const initialReference = findSimulatorReference('Vertex Office', 'Ergonomic chairs')
   const [supplier, setSupplier] = useState('Vertex Office')
   const [item, setItem] = useState('Ergonomic chairs')
-  const [quantity, setQuantity] = useState(5)
-  const [unitPrice, setUnitPrice] = useState(8200)
-  const [shipping, setShipping] = useState(500)
-  const [discount, setDiscount] = useState(300)
-  const [taxRate, setTaxRate] = useState(18)
+  const [quantity, setQuantity] = useState(initialReference?.quantity ?? 5)
+  const [unitPrice, setUnitPrice] = useState(initialReference?.unitPrice ?? 8200)
+  const [shipping, setShipping] = useState(initialReference?.shipping ?? 500)
+  const [discount, setDiscount] = useState(initialReference?.discount ?? 300)
+  const [taxRate, setTaxRate] = useState(initialReference?.taxRate ?? 18)
   const [scenarios, setScenarios] = useState<Array<{ name: string; total: number; difference: number }>>([])
-  const original = lineTotal(5, 8200, 500, 300, 18)
+
+  const reference = findSimulatorReference(supplier, item) ?? initialReference
+  const suppliersForItem = uniqueValues([
+    ...invoiceRecords.filter((record) => record.item === item).map((record) => record.supplier),
+    ...quoteRecords.filter((record) => record.item === item).map((record) => record.supplier),
+  ])
+  const original = lineTotal(reference?.quantity ?? 5, reference?.unitPrice ?? 8200, reference?.shipping ?? 500, reference?.discount ?? 300, reference?.taxRate ?? 18)
   const modified = lineTotal(quantity, unitPrice, shipping, discount, taxRate)
   const difference = modified.total - original.total
   const percentChange = original.total ? (difference / original.total) * 100 : 0
-  const reset = () => { setSupplier('Vertex Office'); setItem('Ergonomic chairs'); setQuantity(5); setUnitPrice(8200); setShipping(500); setDiscount(300); setTaxRate(18) }
-  return <><WorkspaceHeader eyebrow="Financial intelligence / scenario planning" title="What-if financial simulator" description="Model an alternative procurement decision with consistent shipping, discount and tax treatment — all recalculated instantly." action={<Button variant="secondary" icon={<RotateCcw size={15} />} onClick={reset}>Reset scenario</Button>} /><ModuleNotice tone="info">Calculated values are frontend demonstrations. Formula: (quantity × unit price + shipping − discount) × (1 + tax rate). Tax is applied once to the discounted subtotal.</ModuleNotice><div className="simulator-page-layout"><section className="panel module-panel"><SectionHeading eyebrow="Scenario inputs" title="Change the purchase" detail="Every input updates the comparison immediately." /><div className="simulator-page-form"><label>Supplier<SelectField label="Supplier" value={supplier} onChange={(value) => { setSupplier(value); if (value === 'Northstar Tech') setUnitPrice(8600); else setUnitPrice(8200) }} options={['Vertex Office', 'Northstar Tech', 'Asteria Supplies']} /></label><label>Item<SelectField label="Item" value={item} onChange={setItem} options={['Ergonomic chairs', 'Network switches', 'Packing tape cartons']} /></label><label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></label><label>Unit price<input type="number" min="0" value={unitPrice} onChange={(event) => setUnitPrice(Number(event.target.value))} /></label><label>Shipping<input type="number" min="0" value={shipping} onChange={(event) => setShipping(Number(event.target.value))} /></label><label>Discount<input type="number" min="0" value={discount} onChange={(event) => setDiscount(Number(event.target.value))} /></label><label>Tax rate (%)<input type="number" min="0" value={taxRate} onChange={(event) => setTaxRate(Number(event.target.value))} /></label></div><div className="simulator-page-actions"><Button onClick={() => { setScenarios((current) => [...current, { name: `${supplier} · ${item}`, total: modified.total, difference }]); onToast('Scenario added to the comparison tray.') }} icon={<Plus size={15} />}>Add scenario</Button><Button variant="ghost" onClick={reset}>Reset</Button></div></section><section className="panel module-panel simulator-output"><div className="simulator-output__hero"><div><Eyebrow>Modified procurement cost</Eyebrow><strong>{displayAmount(modified.total)}</strong><span>{supplier} · {item}</span></div><div className={cn('simulator-output__delta', difference <= 0 ? 'is-saving' : 'is-cost')}><span>{difference <= 0 ? 'Potential savings' : 'Additional expenditure'}</span><strong>{displayAmount(Math.abs(difference))}</strong><small>{difference <= 0 ? `${Math.abs(percentChange).toFixed(1)}% below original` : `${percentChange.toFixed(1)}% above original`}</small></div></div><div className="simulator-breakdown"><div><span>Original cost</span><strong>{displayAmount(original.total)}</strong></div><div><span>Modified subtotal</span><strong>{displayAmount(modified.beforeTax)}</strong></div><div><span>Tax</span><strong>{displayAmount(modified.tax)}</strong></div><div><span>Cost difference</span><strong className={difference <= 0 ? 'positive-text' : 'negative-text'}>{difference >= 0 ? '+' : ''}{displayAmount(difference)}</strong></div></div><div className="scenario-tray"><div className="panel__header"><SectionHeading eyebrow="Scenario tray" title="Saved alternatives" detail="Compare multiple what-if cases" /><StatusBadge tone="info">{scenarios.length} saved</StatusBadge></div>{scenarios.length ? scenarios.map((scenario, index) => <div className="scenario-row" key={`${scenario.name}-${index}`}><span>{scenario.name}</span><strong>{displayAmount(scenario.total)}</strong><small className={scenario.difference <= 0 ? 'positive-text' : 'negative-text'}>{scenario.difference <= 0 ? 'Save ' : '+ '}{displayAmount(Math.abs(scenario.difference))}</small></div>) : <div className="empty-state"><Layers3 size={18} /><strong>No saved scenarios</strong><span>Add an alternative to compare it here.</span></div>}</div></section></div></>
+
+  const applyReference = (nextSupplier: string, nextItem: string) => {
+    const next = findSimulatorReference(nextSupplier, nextItem)
+    if (!next) return
+    setQuantity(next.quantity)
+    setUnitPrice(next.unitPrice)
+    setShipping(next.shipping)
+    setDiscount(next.discount)
+    setTaxRate(next.taxRate)
+  }
+  const handleSupplierChange = (nextSupplier: string) => {
+    setSupplier(nextSupplier)
+    applyReference(nextSupplier, item)
+  }
+  const handleItemChange = (nextItem: string) => {
+    const compatibleSuppliers = uniqueValues([
+      ...invoiceRecords.filter((record) => record.item === nextItem).map((record) => record.supplier),
+      ...quoteRecords.filter((record) => record.item === nextItem).map((record) => record.supplier),
+    ])
+    const nextSupplier = compatibleSuppliers.includes(supplier) ? supplier : compatibleSuppliers[0] ?? supplier
+    setItem(nextItem)
+    setSupplier(nextSupplier)
+    applyReference(nextSupplier, nextItem)
+  }
+  const reset = () => applyReference(supplier, item)
+
+  return <>
+    <WorkspaceHeader
+      eyebrow="Financial intelligence / scenario planning"
+      title="What-if financial simulator"
+      description="Compare a changed purchase with the matching item and supplier reference."
+      action={<Button variant="secondary" icon={<RotateCcw size={15} />} onClick={reset}>Reset scenario</Button>}
+    />
+    <ModuleNotice tone="info">Calculated values are frontend demonstrations. Tax is applied once to the discounted subtotal.</ModuleNotice>
+    <div className="simulator-page-layout">
+      <section className="panel module-panel">
+        <SectionHeading eyebrow="Scenario inputs" title="Change the purchase" detail="Choose a matching purchase reference, then adjust its inputs." />
+        <div className="simulator-page-form">
+          <label>Item<SelectField label="Item" value={item} onChange={handleItemChange} options={simulatorItems} /></label>
+          <label>Supplier<SelectField label="Supplier" value={supplier} onChange={handleSupplierChange} options={suppliersForItem} /></label>
+          <label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></label>
+          <label>Unit price<input type="number" min="0" value={unitPrice} onChange={(event) => setUnitPrice(Number(event.target.value))} /></label>
+          <label>Shipping<input type="number" min="0" value={shipping} onChange={(event) => setShipping(Number(event.target.value))} /></label>
+          <label>Discount<input type="number" min="0" value={discount} onChange={(event) => setDiscount(Number(event.target.value))} /></label>
+          <label>Tax rate (%)<input type="number" min="0" value={taxRate} onChange={(event) => setTaxRate(Number(event.target.value))} /></label>
+        </div>
+        <div className="simulator-page-actions">
+          <Button onClick={() => {
+            setScenarios((current) => [...current, { name: supplier + ' · ' + item, total: modified.total, difference }])
+            onToast('Scenario added to the comparison tray.')
+          }} icon={<Plus size={15} />}>Add scenario</Button>
+          <Button variant="ghost" onClick={reset}>Reset</Button>
+        </div>
+      </section>
+      <section className="panel module-panel simulator-output">
+        <div className="simulator-output__hero">
+          <div>
+            <Eyebrow>Modified procurement cost</Eyebrow>
+            <strong>{displayAmount(modified.total)}</strong>
+            <span>{supplier} · {item}</span>
+          </div>
+          <div className={cn('simulator-output__delta', difference <= 0 ? 'is-saving' : 'is-cost')}>
+            <span>{difference <= 0 ? 'Potential savings' : 'Additional expenditure'}</span>
+            <strong>{displayAmount(Math.abs(difference))}</strong>
+            <small>{difference <= 0 ? Math.abs(percentChange).toFixed(1) + '% below original' : percentChange.toFixed(1) + '% above original'}</small>
+          </div>
+        </div>
+        <div className="simulator-breakdown">
+          <div><span>Reference cost · {reference?.source ?? 'sample record'}</span><strong>{displayAmount(original.total)}</strong></div>
+          <div><span>Modified subtotal</span><strong>{displayAmount(modified.beforeTax)}</strong></div>
+          <div><span>Tax</span><strong>{displayAmount(modified.tax)}</strong></div>
+          <div><span>Cost difference</span><strong className={difference <= 0 ? 'positive-text' : 'negative-text'}>{difference >= 0 ? '+' : ''}{displayAmount(difference)}</strong></div>
+        </div>
+        <div className="scenario-tray">
+          <div className="panel__header"><SectionHeading eyebrow="Scenario tray" title="Saved alternatives" detail="Compare multiple what-if cases" /><StatusBadge tone="info">{scenarios.length} saved</StatusBadge></div>
+          {scenarios.length ? scenarios.map((scenario, index) => <div className="scenario-row" key={scenario.name + index}><span>{scenario.name}</span><strong>{displayAmount(scenario.total)}</strong><small className={scenario.difference <= 0 ? 'positive-text' : 'negative-text'}>{scenario.difference <= 0 ? 'Save ' : '+ '}{displayAmount(Math.abs(scenario.difference))}</small></div>) : <div className="empty-state"><Layers3 size={18} /><strong>No saved scenarios</strong><span>Add an alternative to compare it here.</span></div>}
+        </div>
+      </section>
+    </div>
+  </>
+}
+
+type CopilotPriceContext = {
+  currentPrice: number | null
+  currentSource: string
+  historicalPrice: number | null
+  historicalSource: string
+  competingQuote: QuoteRecord | null
+  quantity: number
+}
+
+function getCopilotPriceContext(supplier: string, item: string): CopilotPriceContext {
+  const itemRecords = priceMemory.filter((record) => record.item === item)
+  const supplierRecords = itemRecords.filter((record) => record.supplier === supplier)
+  const latestSupplierRecord = supplierRecords[supplierRecords.length - 1]
+  const currentQuote = quoteRecords.find((record) => record.supplier === supplier && record.item === item)
+  const currentInvoice = invoiceRecords.find((record) => record.supplier === supplier && record.item === item)
+  const currentPrice = currentQuote?.unitPrice ?? latestSupplierRecord?.price ?? null
+  const currentSource = currentQuote
+    ? 'Quotation ' + currentQuote.id
+    : currentInvoice
+      ? 'Invoice ' + currentInvoice.id
+      : latestSupplierRecord
+        ? latestSupplierRecord.source + ' · ' + latestSupplierRecord.date
+        : 'No selected-supplier record'
+
+  const previousSupplierRecords = latestSupplierRecord ? supplierRecords.slice(0, -1) : []
+  const otherSupplierRecords = itemRecords.filter((record) => record.supplier !== supplier)
+  const historyPool = previousSupplierRecords.length ? previousSupplierRecords : otherSupplierRecords
+  const historicalRecord = historyPool.reduce<typeof itemRecords[number] | undefined>(
+    (lowest, record) => !lowest || record.price < lowest.price ? record : lowest,
+    undefined,
+  ) ?? latestSupplierRecord ?? itemRecords[0]
+  const competingQuote = quoteRecords
+    .filter((record) => record.item === item && record.supplier !== supplier)
+    .sort((left, right) => left.unitPrice - right.unitPrice)[0] ?? null
+
+  return {
+    currentPrice,
+    currentSource,
+    historicalPrice: historicalRecord?.price ?? currentPrice,
+    historicalSource: historicalRecord ? historicalRecord.supplier + ' · ' + historicalRecord.date : 'No item history available',
+    competingQuote,
+    quantity: currentQuote?.quantity ?? currentInvoice?.quantity ?? 1,
+  }
+}
+
+function copilotSuppliersForItem(item: string) {
+  return uniqueValues([
+    ...priceMemory.filter((record) => record.item === item).map((record) => record.supplier),
+    ...quoteRecords.filter((record) => record.item === item).map((record) => record.supplier),
+  ])
+}
+
+const copilotItems = uniqueValues([
+  ...priceMemory.map((record) => record.item),
+  ...quoteRecords.map((record) => record.item),
+])
+
+function suggestedCopilotTarget(context: CopilotPriceContext) {
+  if (context.currentPrice === null) return 0
+  if (context.historicalPrice === null) return Math.round(context.currentPrice * 0.95)
+  return Math.round((context.currentPrice + context.historicalPrice) / 2)
 }
 
 function CopilotWorkspace({ onToast }: ModuleProps) {
+  const initialContext = getCopilotPriceContext('Vertex Office', 'Ergonomic chairs')
   const [supplier, setSupplier] = useState('Vertex Office')
   const [item, setItem] = useState('Ergonomic chairs')
-  const [target, setTarget] = useState(7800)
+  const [target, setTarget] = useState(suggestedCopilotTarget(initialContext))
   const [version, setVersion] = useState(1)
-  const current = supplier === 'Vertex Office' ? 8200 : 8600
-  const historical = supplier === 'Vertex Office' ? 7600 : 8100
-  const competing = supplier === 'Vertex Office' ? 8600 : 8200
+  const context = getCopilotPriceContext(supplier, item)
+  const current = context.currentPrice ?? 0
+  const historical = context.historicalPrice ?? current
   const gap = current - target
-  const message = `Hello ${supplier} team,\n\nWe are ready to proceed with ${item}, subject to aligning the unit price to ₹${target.toLocaleString('en-IN')}. Our recent purchase history shows a reference point near ₹${historical.toLocaleString('en-IN')}, and we are also evaluating a competing quotation.\n\nIf you can support this target for a quantity of 5, we can move the purchase decision forward promptly.\n\nRegards,\nArbor & Co. procurement team`
-  const copyMessage = async () => { try { await navigator.clipboard.writeText(message); onToast('Simulated negotiation message copied to clipboard.') } catch { onToast('Copy is unavailable in this browser; the message remains editable below.') } }
-  return <><WorkspaceHeader eyebrow="Financial intelligence / simulated AI" title="AI negotiation copilot" description="Turn supplier price memory and competing quotations into a grounded negotiation plan — clearly labelled as demo-generated." action={<Button icon={<Copy size={15} />} onClick={copyMessage}>Copy message</Button>} /><ModuleNotice tone="info">Demo-generated recommendation · no real AI service is connected and no supplier message has been sent.</ModuleNotice><div className="copilot-controls"><label>Supplier<SelectField label="Supplier" value={supplier} onChange={setSupplier} options={['Vertex Office', 'Northstar Tech']} /></label><label>Item<SelectField label="Item" value={item} onChange={setItem} options={['Ergonomic chairs', 'Network switches']} /></label><label>Editable target price<input type="number" min="0" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label><Button variant="secondary" onClick={() => setVersion((currentVersion) => currentVersion + 1)} icon={<Sparkles size={15} />}>Regenerate demo</Button></div><div className="copilot-grid"><section className="panel module-panel"><div className="copilot-heading"><div className="copilot-orb"><Sparkles size={19} /></div><div><Eyebrow>Demo-generated analysis · v{version}</Eyebrow><h2>Negotiation position</h2><p>Evidence from Price Memory and Supplier Comparison.</p></div></div><div className="copilot-evidence"><CopilotEvidence label="Current quotation" value={displayAmount(current)} note={`${supplier} · current quote`} /><CopilotEvidence label="Historical reference" value={displayAmount(historical)} note="Lowest recent record" /><CopilotEvidence label="Competing quotation" value={displayAmount(competing)} note="Normalized before tax" /><CopilotEvidence label="Suggested target" value={displayAmount(target)} note={`${gap >= 0 ? displayAmount(gap) : 'Above'} negotiation gap`} highlight /></div><div className="copilot-reasoning"><Eyebrow>Negotiation reasoning</Eyebrow><p>Anchor the request between the historical reference and the current quotation. A target of {displayAmount(target)} is {gap >= 0 ? `${((gap / current) * 100).toFixed(1)}% below the current quote` : 'above the current quote'}, while remaining evidence-backed by the selected supplier history.</p></div><div className="talking-points"><Eyebrow>Suggested talking points</Eyebrow><ul><li>Reference the repeat purchase relationship and quantity of 5 units.</li><li>Use the historical price as a credible anchor, not a threat.</li><li>Offer faster decision timing in exchange for the target price.</li></ul></div></section><section className="panel module-panel message-panel"><div className="panel__header"><SectionHeading eyebrow="Supplier outreach draft" title="Professional message" detail="Editable demo output · not sent" /><Button variant="soft" size="sm" icon={<Copy size={14} />} onClick={copyMessage}>Copy</Button></div><textarea className="copilot-message" value={message} readOnly /><div className="message-footer"><span><LockKeyhole size={13} /> Draft only</span><button onClick={() => onToast('The draft remains local and has not been sent.')}>Why this is simulated <ArrowRight size={13} /></button></div></section></div></>
+  const competingQuote = context.competingQuote
+  const competingSentence = competingQuote
+    ? 'A competing quote from ' + competingQuote.supplier + ' is ' + displayAmount(competingQuote.unitPrice) + ' per unit.'
+    : 'We do not yet have another supplier quote for ' + item + '.'
+  const message = 'Hello ' + supplier + ' team,\n\nWe are ready to proceed with ' + item + ', subject to aligning the unit price to ₹' + target.toLocaleString('en-IN') +
+    '. The selected-item price history includes a reference near ₹' + historical.toLocaleString('en-IN') + '. ' + competingSentence +
+    '\n\nIf you can support this target for a quantity of ' + context.quantity + ', we can move the purchase decision forward promptly.\n\nRegards,\nArbor & Co. procurement team'
+
+  const updateSupplier = (nextSupplier: string) => {
+    setSupplier(nextSupplier)
+    setTarget(suggestedCopilotTarget(getCopilotPriceContext(nextSupplier, item)))
+  }
+  const updateItem = (nextItem: string) => {
+    const availableSuppliers = copilotSuppliersForItem(nextItem)
+    const nextSupplier = availableSuppliers.includes(supplier) ? supplier : availableSuppliers[0] ?? supplier
+    setItem(nextItem)
+    setSupplier(nextSupplier)
+    setTarget(suggestedCopilotTarget(getCopilotPriceContext(nextSupplier, nextItem)))
+  }
+  const copyMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(message)
+      onToast('Simulated negotiation message copied to clipboard.')
+    } catch {
+      onToast('Copy is unavailable in this browser; the message remains editable below.')
+    }
+  }
+
+  return <>
+    <WorkspaceHeader eyebrow="Financial intelligence / simulated AI" title="AI negotiation copilot" description="Use price evidence for the selected supplier and item to prepare a grounded negotiation plan." action={<Button icon={<Copy size={15} />} onClick={copyMessage}>Copy message</Button>} />
+    <ModuleNotice tone="info">Demo-generated recommendation · no real AI service is connected and no supplier message has been sent.</ModuleNotice>
+    <div className="copilot-controls">
+      <label>Supplier<SelectField label="Supplier" value={supplier} onChange={updateSupplier} options={copilotSuppliersForItem(item)} /></label>
+      <label>Item<SelectField label="Item" value={item} onChange={updateItem} options={copilotItems} /></label>
+      <label>Editable target price<input type="number" min="0" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label>
+      <Button variant="secondary" onClick={() => setVersion((currentVersion) => currentVersion + 1)} icon={<Sparkles size={15} />}>Regenerate demo</Button>
+    </div>
+    <div className="copilot-grid">
+      <section className="panel module-panel">
+        <div className="copilot-heading"><div className="copilot-orb"><Sparkles size={19} /></div><div><Eyebrow>Demo-generated analysis · v{version}</Eyebrow><h2>Negotiation position</h2><p>Evidence is filtered to {item} and {supplier}.</p></div></div>
+        <div className="copilot-evidence">
+          <CopilotEvidence label="Latest selected-supplier price" value={context.currentPrice === null ? 'Unavailable' : displayAmount(context.currentPrice)} note={context.currentSource + ' · ' + item} />
+          <CopilotEvidence label="Item history reference" value={context.historicalPrice === null ? 'Unavailable' : displayAmount(context.historicalPrice)} note={context.historicalSource + ' · ' + item} />
+          <CopilotEvidence label="Competing supplier quote" value={competingQuote ? displayAmount(competingQuote.unitPrice) : 'Unavailable'} note={competingQuote ? competingQuote.supplier + ' · ' + item + ' · unit price' : 'No other supplier quote for ' + item} />
+          <CopilotEvidence label="Suggested target" value={displayAmount(target)} note={gap >= 0 ? displayAmount(gap) + ' below current price' : displayAmount(Math.abs(gap)) + ' above current price'} highlight />
+        </div>
+        <div className="copilot-reasoning"><Eyebrow>Negotiation reasoning</Eyebrow><p>A target of {displayAmount(target)} is {gap >= 0 ? (current ? ((gap / current) * 100).toFixed(1) + '% below the current selected-supplier price' : 'below the selected-supplier price') : 'above the current selected-supplier price'}, grounded in recorded prices for {item}.</p></div>
+        <div className="talking-points"><Eyebrow>Suggested talking points</Eyebrow><ul><li>Reference the {context.quantity}-unit purchase and selected-item price history.</li><li>Use the historical price as a credible anchor, not a threat.</li><li>Offer faster decision timing in exchange for the target price.</li></ul></div>
+      </section>
+      <section className="panel module-panel message-panel">
+        <div className="panel__header"><SectionHeading eyebrow="Supplier outreach draft" title="Professional message" detail="Editable demo output · not sent" /><Button variant="soft" size="sm" icon={<Copy size={14} />} onClick={copyMessage}>Copy</Button></div>
+        <textarea className="copilot-message" value={message} readOnly />
+        <div className="message-footer"><span><LockKeyhole size={13} /> Draft only</span><button onClick={() => onToast('The draft remains local and has not been sent.')}>Why this is simulated <ArrowRight size={13} /></button></div>
+      </section>
+    </div>
+  </>
 }
 
 function CopilotEvidence({ label, value, note, highlight = false }: { label: string; value: string; note: string; highlight?: boolean }) { return <div className={cn('copilot-evidence-item', highlight && 'copilot-evidence-item--highlight')}><span>{label}</span><strong>{value}</strong><small>{note}</small></div> }
