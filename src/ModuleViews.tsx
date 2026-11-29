@@ -33,7 +33,7 @@ import {
 } from 'lucide-react'
 import { Button, Eyebrow, Modal, Notice, SectionHeading, SelectField, StatusBadge, TinyLegend, cn } from './components'
 import { formatCompactCurrency, formatCurrency, savingsTrend } from './data'
-import { billwiseApi, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiInvoiceTimeline, type ApiQuote, type BusinessAnalytics, type PurchaseRequest } from './api'
+import { billwiseApi, type DocumentExtraction, type ApiDecision, type ApiFinding, type ApiInvoice, type ApiInvoiceTimeline, type ApiQuote, type BusinessAnalytics, type PurchaseRequest } from './api'
 import { createQuoteId, displayAmount, historicalInvoices, invoiceRecords, leakRecords, lineTotal, priceMemory, quoteRecords, quoteTotal, uniqueValues, type InvoiceRecord, type QuoteRecord } from './moduleData'
 
 type Toast = (message: string) => void
@@ -101,15 +101,17 @@ function DataTable({ headers, children, empty = 'No records match these filters.
   return <div className="data-table-wrap"><table className="data-table"><thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>{hasRows && <tbody>{children}</tbody>}</table>{!hasRows && <div className="table-empty"><Search size={18} /><strong>{empty}</strong></div>}</div>
 }
 
-function QuoteForm({ onClose, onSave, existingIds }: { onClose: () => void; onSave: (quote: QuoteRecord) => void; existingIds: string[] }) {
-  const [supplier, setSupplier] = useState('')
+type QuotePrefill = Partial<{ supplier: string; item: string; quantity: number; unitPrice: number; shipping: number; taxRate: number; discount: number }>
+
+function QuoteForm({ onClose, onSave, existingIds, initial }: { onClose: () => void; onSave: (quote: QuoteRecord) => void; existingIds: string[]; initial?: QuotePrefill }) {
+  const [supplier, setSupplier] = useState(initial?.supplier ?? '')
   const [request, setRequest] = useState('')
-  const [item, setItem] = useState('')
-  const [quantity, setQuantity] = useState(1)
-  const [unitPrice, setUnitPrice] = useState(0)
-  const [shipping, setShipping] = useState(0)
-  const [taxRate, setTaxRate] = useState(18)
-  const [discount, setDiscount] = useState(0)
+  const [item, setItem] = useState(initial?.item ?? '')
+  const [quantity, setQuantity] = useState(initial?.quantity ?? 1)
+  const [unitPrice, setUnitPrice] = useState(initial?.unitPrice ?? 0)
+  const [shipping, setShipping] = useState(initial?.shipping ?? 0)
+  const [taxRate, setTaxRate] = useState(initial?.taxRate ?? 18)
+  const [discount, setDiscount] = useState(initial?.discount ?? 0)
   const submit = (event: FormEvent) => { event.preventDefault(); if (!supplier.trim() || !request.trim() || !item.trim()) return; onSave({ id: createQuoteId(existingIds), supplier, request, item, quantity, unitPrice, shipping, taxRate, discount, currency: 'INR', date: 'Saved to BillWise', delivery: 'See supplier terms', payment: 'See supplier terms', validity: 'See supplier terms' }) }
   return <form className="module-form" onSubmit={submit}><ModuleNotice>This form sends supplier, request, item, quantity, price, shipping, tax and discount to the BillWise API.</ModuleNotice><div className="form-grid"><label>Supplier<input required value={supplier} onChange={(event) => setSupplier(event.target.value)} placeholder="e.g. Vertex Office" /></label><label>Purchase request<input required value={request} onChange={(event) => setRequest(event.target.value)} placeholder="e.g. Workspace refresh" /></label><label className="form-grid__wide">Item<input required value={item} onChange={(event) => setItem(event.target.value)} placeholder="e.g. Ergonomic chairs" /></label><label>Quantity<input type="number" min="1" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></label><label>Unit price<input required type="number" min="0" value={unitPrice} onChange={(event) => setUnitPrice(Number(event.target.value))} /></label><label>Shipping<input type="number" min="0" value={shipping} onChange={(event) => setShipping(Number(event.target.value))} /></label><label>Discount<input type="number" min="0" value={discount} onChange={(event) => setDiscount(Number(event.target.value))} /></label><label>Tax rate (%)<input type="number" min="0" value={taxRate} onChange={(event) => setTaxRate(Number(event.target.value))} /></label></div><div className="modal__actions"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" icon={<Save size={15} />}>Save quotation</Button></div></form>
 }
@@ -121,6 +123,8 @@ function QuotationWorkspace({ onToast }: ModuleProps) {
   const [showForm, setShowForm] = useState(false)
   const [quoteFileName, setQuoteFileName] = useState('')
   const [quoteFileError, setQuoteFileError] = useState('')
+  const [quoteExtraction, setQuoteExtraction] = useState<DocumentExtraction | null>(null)
+  const [extractingQuote, setExtractingQuote] = useState(false)
   const [apiError, setApiError] = useState('')
   const [loading, setLoading] = useState(true)
   const quoteFileInput = useRef<HTMLInputElement>(null)
@@ -141,8 +145,9 @@ function QuotationWorkspace({ onToast }: ModuleProps) {
   useEffect(() => { void refresh() }, [])
 
   const filtered = quotes.filter((quote) => `${quote.supplier} ${quote.item} ${quote.id}`.toLowerCase().includes(search.toLowerCase()))
-  const handleQuoteFile = (file?: File) => {
+  const handleQuoteFile = async (file?: File) => {
     setQuoteFileError('')
+    setQuoteExtraction(null)
     if (!file) return
     const allowed = ['application/pdf', 'image/png', 'image/jpeg']
     const extensionOkay = /\.(pdf|png|jpe?g)$/i.test(file.name)
@@ -152,6 +157,10 @@ function QuotationWorkspace({ onToast }: ModuleProps) {
       return
     }
     setQuoteFileName(file.name)
+    setExtractingQuote(true)
+    try { setQuoteExtraction(await billwiseApi.extractDocument(file, 'quote')) }
+    catch (reason) { setQuoteFileError(errorMessage(reason)) }
+    finally { setExtractingQuote(false) }
   }
   const saveQuote = async (quote: QuoteRecord) => {
     const base = quote.quantity * quote.unitPrice + quote.shipping - quote.discount
@@ -175,9 +184,9 @@ function QuotationWorkspace({ onToast }: ModuleProps) {
       setApiError(errorMessage(error))
     }
   }
-  return <><WorkspaceHeader eyebrow="Procurement hub / quote management" title="Supplier quotations" description="Capture commercial details and save supplier quotes to BillWise." action={<Button icon={<Plus size={16} />} onClick={() => setShowForm(true)}>Add quotation</Button>} /><ModuleNotice tone={apiError ? 'warning' : 'success'}>{apiError ? apiError : loading ? 'Loading saved quotations from the BillWise API…' : 'Connected to BillWise API. New quotes are stored in SQLite through the backend.'}</ModuleNotice><MetricTiles items={[{ label: 'Saved quotations', value: String(quotes.length).padStart(2, '0'), meta: `${requests.length} purchase requests` }, { label: 'Suppliers tracked', value: String(new Set(quotes.map((quote) => quote.supplier)).size).padStart(2, '0'), meta: 'From saved quotes', tone: 'blue' }, { label: 'Purchase requests', value: String(requests.length).padStart(2, '0'), meta: 'Stored in BillWise' }, { label: 'Data source', value: apiError ? 'Offline' : loading ? 'Loading' : 'Live API', meta: 'Local backend', tone: apiError ? 'amber' : 'green' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Quotation register" title="Manage commercial inputs" detail="Stored supplier, price and normalized-cost data" /><div><input ref={quoteFileInput} className="file-input-hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(event) => handleQuoteFile(event.target.files?.[0])} /><Button variant="secondary" icon={<Upload size={15} />} onClick={() => quoteFileInput.current?.click()}>Select quote file</Button></div></div>{quoteFileName && <div className="file-selection-status"><Upload size={14} /><strong>{quoteFileName}</strong><span>Selected locally; document extraction is not connected yet.</span><button type="button" onClick={() => { setQuoteFileName(''); setQuoteFileError(''); if (quoteFileInput.current) quoteFileInput.current.value = '' }}>Clear</button></div>}{quoteFileError && <div className="file-selection-error" role="alert">{quoteFileError}</div>}<Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Qty', 'Total', 'Purchase request', 'Status']} empty={loading ? 'Loading saved quotations…' : 'No saved quotations yet. Add a quote to begin.'}>
+  return <><WorkspaceHeader eyebrow="Procurement hub / quote management" title="Supplier quotations" description="Capture commercial details and save supplier quotes to BillWise." action={<Button icon={<Plus size={16} />} onClick={() => setShowForm(true)}>Add quotation</Button>} /><ModuleNotice tone={apiError ? 'warning' : 'success'}>{apiError ? apiError : loading ? 'Loading saved quotations from the BillWise API…' : 'Connected to BillWise API. New quotes are stored in SQLite through the backend.'}</ModuleNotice><MetricTiles items={[{ label: 'Saved quotations', value: String(quotes.length).padStart(2, '0'), meta: `${requests.length} purchase requests` }, { label: 'Suppliers tracked', value: String(new Set(quotes.map((quote) => quote.supplier)).size).padStart(2, '0'), meta: 'From saved quotes', tone: 'blue' }, { label: 'Purchase requests', value: String(requests.length).padStart(2, '0'), meta: 'Stored in BillWise' }, { label: 'Data source', value: apiError ? 'Offline' : loading ? 'Loading' : 'Live API', meta: 'Local backend', tone: apiError ? 'amber' : 'green' }]} /><section className="panel module-panel"><div className="panel__header"><SectionHeading eyebrow="Quotation register" title="Manage commercial inputs" detail="Stored supplier, price and normalized-cost data" /><div><input ref={quoteFileInput} className="file-input-hidden" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(event) => handleQuoteFile(event.target.files?.[0])} /><Button variant="secondary" icon={<Upload size={15} />} onClick={() => quoteFileInput.current?.click()}>Select quote file</Button></div></div>{quoteFileName && <div className="file-selection-status"><Upload size={14} /><strong>{quoteFileName}</strong><span>{extractingQuote ? 'Extracting selectable text…' : quoteExtraction ? 'Text extracted. Confirm the suggestions against the source.' : quoteFileError ? 'Extraction did not complete; manual entry is still available.' : ''}</span><button type="button" onClick={() => { setQuoteFileName(''); setQuoteExtraction(null); setQuoteFileError(''); if (quoteFileInput.current) quoteFileInput.current.value = '' }}>Clear</button></div>}{quoteExtraction && <div className="document-extraction"><strong>Suggested quotation details</strong><p>{quoteExtraction.suggested_fields.supplier_name ?? 'Supplier not detected'} · {quoteExtraction.suggested_fields.items.length} possible item row(s) · total hint {quoteExtraction.suggested_fields.total_amount == null ? 'not detected' : displayAmount(quoteExtraction.suggested_fields.total_amount)}</p><p className="form-help">Extraction hints may be wrong. Confirm every value against the source. The file is not stored.</p><details><summary>Review extracted text</summary><pre className="document-extraction__text">{quoteExtraction.source_text}</pre></details></div>}{quoteFileError && <div className="file-selection-error" role="alert">{quoteFileError}</div>}<Toolbar search={search} onSearch={setSearch} /><DataTable headers={['Reference', 'Supplier / item', 'Qty', 'Total', 'Purchase request', 'Status']} empty={loading ? 'Loading saved quotations…' : 'No saved quotations yet. Add a quote to begin.'}>
   {filtered.map((quote) => <tr key={quote.id}><td><strong>{quote.id}</strong><small>{quote.date}</small></td><td><strong>{quote.supplier}</strong><small>{quote.item}</small></td><td>{quote.quantity}</td><td><strong>{displayAmount(quoteTotal(quote, true))}</strong><small>Normalized incl. tax</small></td><td>{quote.request}</td><td><StatusBadge tone="success">Saved</StatusBadge></td></tr>)}
-  </DataTable></section>{showForm && <Modal eyebrow="Procurement hub" title="Add supplier quotation" onClose={() => setShowForm(false)}><QuoteForm existingIds={quotes.map((quote) => quote.id)} onClose={() => setShowForm(false)} onSave={(quote) => { void saveQuote(quote) }} /></Modal>}</>
+  </DataTable></section>{showForm && <Modal eyebrow="Procurement hub" title="Add supplier quotation" onClose={() => setShowForm(false)}><QuoteForm initial={{ supplier: quoteExtraction?.suggested_fields.supplier_name ?? '', item: quoteExtraction?.suggested_fields.items[0]?.item_name ?? '', quantity: quoteExtraction?.suggested_fields.items[0]?.quantity ?? 1, unitPrice: quoteExtraction?.suggested_fields.items[0]?.unit_price ?? 0, shipping: quoteExtraction?.suggested_fields.shipping_cost ?? 0, discount: quoteExtraction?.suggested_fields.discount_amount ?? 0, taxRate: quoteExtraction?.suggested_fields.subtotal ? ((quoteExtraction.suggested_fields.tax_amount ?? 0) / quoteExtraction.suggested_fields.subtotal) * 100 : 18 }} existingIds={quotes.map((quote) => quote.id)} onClose={() => setShowForm(false)} onSave={(quote) => { void saveQuote(quote) }} /></Modal>}</>
 }
 
 function ComparisonWorkspace({ onToast }: ModuleProps) {
@@ -325,6 +334,8 @@ function PurchaseHistoryWorkspace({ onToast }: ModuleProps) {
 function InvoiceManagementWorkspace({ path, onToast }: { path: string } & ModuleProps) {
   const [fileName, setFileName] = useState('')
   const [mode, setMode] = useState(path === '/invoices/manual-entry' ? 'manual' : 'upload')
+  const [documentExtraction, setDocumentExtraction] = useState<DocumentExtraction | null>(null)
+  const [extractingInvoice, setExtractingInvoice] = useState(false)
   const [invoices, setInvoices] = useState<ApiInvoice[]>([])
   const [decisions, setDecisions] = useState<ApiDecision[]>([])
   const [quotes, setQuotes] = useState<ApiQuote[]>([])
@@ -338,6 +349,17 @@ function InvoiceManagementWorkspace({ path, onToast }: { path: string } & Module
     } catch (reason) { setError(errorMessage(reason)) }
   }
   useEffect(() => { void refresh() }, [])
+  const handleInvoiceFile = async (file?: File) => {
+    setError('')
+    setDocumentExtraction(null)
+    if (!file) return
+    if (file.size > 10 * 1024 * 1024) { setError('Choose a PDF or image up to 10 MB.'); return }
+    setFileName(file.name)
+    setExtractingInvoice(true)
+    try { setDocumentExtraction(await billwiseApi.extractDocument(file, 'invoice')) }
+    catch (reason) { setError(errorMessage(reason)) }
+    finally { setExtractingInvoice(false) }
+  }
   const saveInvoice = async (payload: { purchase_decision_id: number; invoice_number: string; items: Array<{ item_name: string; quantity: number; unit_price: number }>; shipping_cost: number; tax_amount: number; discount_amount: number }) => {
     setSaving(true)
     try {
@@ -349,10 +371,10 @@ function InvoiceManagementWorkspace({ path, onToast }: { path: string } & Module
     } catch (reason) { setError(errorMessage(reason)) }
     finally { setSaving(false) }
   }
-  return <><WorkspaceHeader eyebrow="Invoice intelligence / intake" title="Invoice management" description="Enter invoice details and verify them against a recorded purchase decision." action={<Button icon={<ClipboardCheck size={16} />} onClick={() => setMode('manual')}>Enter invoice</Button>} /><ModuleNotice tone={error ? 'warning' : 'success'}>{error || 'Invoices and verification results are stored through the BillWise API. Document OCR is not available yet.'}</ModuleNotice><div className="invoice-intake-tabs"><button className={mode === 'upload' ? 'is-active' : ''} onClick={() => setMode('upload')}><Upload size={15} /> Select document</button><button className={mode === 'manual' ? 'is-active' : ''} onClick={() => setMode('manual')}><FileText size={15} /> Manual invoice entry</button></div><section className="invoice-intake-layout"><div className="panel module-panel">{mode === 'upload' ? <><SectionHeading eyebrow="Document selection" title="Choose an invoice file" detail="File selection only; no upload or OCR endpoint exists in the backend yet." /><label className="upload-zone upload-zone--large"><input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => setFileName(event.target.files?.[0]?.name ?? '')} /><span className="upload-zone__icon"><Upload size={24} /></span><strong>{fileName || 'Choose an invoice file'}</strong><span>{fileName ? 'Selected on this device only' : 'PDF, PNG or JPG · manual entry is required to save'}</span></label><Button onClick={() => setMode('manual')}>Continue with manual entry</Button></> : <ManualInvoiceForm decisions={decisions} quotes={quotes} saving={saving} onSave={saveInvoice} />}</div><div className="panel module-panel"><SectionHeading eyebrow="Saved records" title="Invoice review queue" detail="Invoices read from the backend database" /><div className="invoice-queue">{invoices.map((invoice) => <div className="invoice-queue-item" key={invoice.id}><span className="invoice-queue-icon"><FileText size={16} /></span><div><strong>{invoice.invoice_number}</strong><span>{invoice.supplier_name} · {displayAmount(invoice.invoice_total)}</span></div><StatusBadge tone={invoice.status === 'Matched' ? 'success' : 'warning'}>{invoice.status}</StatusBadge></div>)}</div>{!invoices.length && <div className="empty-state"><FileText size={18} /><strong>No invoices saved yet</strong><span>Record a purchase decision, then enter the supplier invoice.</span></div>}{lastResult && <div className="support-answer"><strong>Latest verification result: {String(lastResult.status ?? '')}</strong><p>Expected {displayAmount(Number(lastResult.expected_total ?? 0))}; billed {displayAmount(Number(lastResult.billed_total ?? 0))}; difference {displayAmount(Number(lastResult.total_difference ?? 0))}.</p></div>}</div></section></>
+  return <><WorkspaceHeader eyebrow="Invoice intelligence / intake" title="Invoice management" description="Enter invoice details and verify them against a recorded purchase decision." action={<Button icon={<ClipboardCheck size={16} />} onClick={() => setMode('manual')}>Enter invoice</Button>} /><ModuleNotice tone={error ? 'warning' : 'success'}>{error || 'Text extraction suggests invoice details for your review. BillWise only verifies after you confirm and save the values.'}</ModuleNotice><div className="invoice-intake-tabs"><button className={mode === 'upload' ? 'is-active' : ''} onClick={() => setMode('upload')}><Upload size={15} /> Select document</button><button className={mode === 'manual' ? 'is-active' : ''} onClick={() => setMode('manual')}><FileText size={15} /> Manual invoice entry</button></div><section className="invoice-intake-layout"><div className="panel module-panel">{mode === 'upload' ? <><SectionHeading eyebrow="Document extraction" title="Choose an invoice file" detail="Extract PDF text or OCR an image, then review the suggestions before invoice verification." /><label className="upload-zone upload-zone--large"><input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => { void handleInvoiceFile(event.target.files?.[0]) }} /><span className="upload-zone__icon"><Upload size={24} /></span><strong>{fileName || 'Choose an invoice file'}</strong><span>{extractingInvoice ? 'Extracting document…' : fileName ? 'Processed for review; file is not stored' : 'PDF, PNG or JPG · up to 10 MB'}</span></label>{documentExtraction && <div className="document-extraction"><strong>Review extracted suggestions</strong><p>Invoice {documentExtraction.suggested_fields.invoice_number ?? 'number not detected'} · {documentExtraction.suggested_fields.supplier_name ?? 'supplier not detected'} · total hint {documentExtraction.suggested_fields.total_amount == null ? 'not detected' : displayAmount(documentExtraction.suggested_fields.total_amount)}</p><p className="form-help">Confirm the supplier and approved purchase decision. OCR may misread values. The file is not stored.</p>{documentExtraction.warnings.map((warning) => <p className="form-help" key={warning}>{warning}</p>}<details><summary>Review extracted text</summary><pre className="document-extraction__text">{documentExtraction.source_text}</pre></details></div>}<Button disabled={extractingInvoice} onClick={() => setMode('manual')}>{documentExtraction ? 'Review and enter invoice details' : 'Continue with manual entry'}</Button></> : <ManualInvoiceForm key={documentExtraction?.filename ?? 'manual-entry'} extraction={documentExtraction} decisions={decisions} quotes={quotes} saving={saving} onSave={saveInvoice} />}</div><div className="panel module-panel"><SectionHeading eyebrow="Saved records" title="Invoice review queue" detail="Invoices read from the backend database" /><div className="invoice-queue">{invoices.map((invoice) => <div className="invoice-queue-item" key={invoice.id}><span className="invoice-queue-icon"><FileText size={16} /></span><div><strong>{invoice.invoice_number}</strong><span>{invoice.supplier_name} · {displayAmount(invoice.invoice_total)}</span></div><StatusBadge tone={invoice.status === 'Matched' ? 'success' : 'warning'}>{invoice.status}</StatusBadge></div>)}</div>{!invoices.length && <div className="empty-state"><FileText size={18} /><strong>No invoices saved yet</strong><span>Record a purchase decision, then enter the supplier invoice.</span></div>}{lastResult && <div className="support-answer"><strong>Latest verification result: {String(lastResult.status ?? '')}</strong><p>Expected {displayAmount(Number(lastResult.expected_total ?? 0))}; billed {displayAmount(Number(lastResult.billed_total ?? 0))}; difference {displayAmount(Number(lastResult.total_difference ?? 0))}.</p></div>}</div></section></>
 }
 
-function ManualInvoiceForm({ decisions, quotes, saving, onSave }: { decisions: ApiDecision[]; quotes: ApiQuote[]; saving: boolean; onSave: (payload: { purchase_decision_id: number; invoice_number: string; items: Array<{ item_name: string; quantity: number; unit_price: number }>; shipping_cost: number; tax_amount: number; discount_amount: number }) => Promise<void> }) {
+function ManualInvoiceForm({ decisions, quotes, saving, onSave, extraction }: { decisions: ApiDecision[]; quotes: ApiQuote[]; saving: boolean; extraction: DocumentExtraction | null; onSave: (payload: { purchase_decision_id: number; invoice_number: string; items: Array<{ item_name: string; quantity: number; unit_price: number }>; shipping_cost: number; tax_amount: number; discount_amount: number }) => Promise<void> }) {
   const [decisionId, setDecisionId] = useState('')
   const [invoiceNumber, setInvoiceNumber] = useState('')
   const [quantity, setQuantity] = useState(1)
@@ -369,6 +391,16 @@ function ManualInvoiceForm({ decisions, quotes, saving, onSave }: { decisions: A
     const item = quote?.items[0]
     if (item) { setItemName(item.item_name); setQuantity(item.quantity); setUnitPrice(item.unit_price); setShipping(quote.shipping_cost); setDiscount(quote.discount_amount); setTaxAmount(quote.tax_amount) }
   }, [quote?.id])
+  useEffect(() => {
+    if (!extraction) return
+    const fields = extraction.suggested_fields
+    const extractedItem = fields.items[0]
+    if (fields.invoice_number) setInvoiceNumber(fields.invoice_number)
+    if (extractedItem) { setItemName(extractedItem.item_name); setQuantity(extractedItem.quantity); setUnitPrice(extractedItem.unit_price) }
+    if (fields.shipping_cost != null) setShipping(fields.shipping_cost)
+    if (fields.discount_amount != null) setDiscount(fields.discount_amount)
+    if (fields.tax_amount != null) setTaxAmount(fields.tax_amount)
+  }, [extraction?.filename])
   const subtotal = quantity * unitPrice + shipping + taxAmount - discount
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -727,6 +759,7 @@ function CopilotWorkspace({ onToast }: ModuleProps) {
   const [target, setTarget] = useState(0)
   const [tone, setTone] = useState('Professional')
   const [message, setMessage] = useState('')
+  const [aiGenerated, setAiGenerated] = useState<boolean | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [history, setHistory] = useState<Array<Record<string, unknown>>>([])
@@ -770,8 +803,9 @@ function CopilotWorkspace({ onToast }: ModuleProps) {
     try {
       const draft = await billwiseApi.createNegotiationDraft({ supplier_id: selectedQuote.supplier_id, item_name: item, tone, target_price: target || null })
       setMessage(String(draft.draft_message ?? ''))
+      setAiGenerated(Boolean(draft.ai_generated))
       setError('')
-      onToast('Rule-based negotiation draft saved using BillWise price evidence.')
+      onToast(Boolean(draft.ai_generated) ? 'AI-assisted wording saved; BillWise calculated the evidence.' : 'Evidence-based fallback draft saved.')
     } catch (reason) { setError(errorMessage(reason)) }
     finally { setSaving(false) }
   }
@@ -780,7 +814,7 @@ function CopilotWorkspace({ onToast }: ModuleProps) {
     try { await navigator.clipboard.writeText(message); onToast('Saved negotiation draft copied to clipboard.') }
     catch { onToast('Copy is unavailable in this browser; the draft remains visible.') }
   }
-  return <><WorkspaceHeader eyebrow="Financial intelligence / negotiation" title="AI negotiation copilot" description="Create a saved, rule-based draft grounded in supplier quotes and price history." action={<Button icon={<Copy size={15} />} onClick={() => { void copyMessage() }}>Copy message</Button>} /><ModuleNotice tone={error ? 'warning' : 'info'}>{error || 'Draft generation uses deterministic backend evidence. It does not call an AI service or send messages.'}</ModuleNotice><div className="copilot-controls"><label>Supplier<SelectField label="Supplier" value={selectedQuote?.supplier_name ?? ''} onChange={updateSupplier} options={suppliersForItem} /></label><label>Item<SelectField label="Item" value={item} onChange={updateItem} options={itemNames} /></label><label>Target unit price<input type="number" min="0" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label><label>Tone<SelectField label="Tone" value={tone} onChange={setTone} options={['Professional','Friendly','Firm']} /></label><Button variant="secondary" disabled={saving || !selectedQuote} onClick={() => { void createDraft() }} icon={<Sparkles size={15} />}>{saving ? 'Preparing…' : 'Create saved draft'}</Button></div><div className="copilot-grid"><section className="panel module-panel"><div className="copilot-heading"><div className="copilot-orb"><Sparkles size={19} /></div><div><Eyebrow>Saved price evidence</Eyebrow><h2>Negotiation position</h2><p>Evidence is selected for {item || 'the selected item'} and {selectedQuote?.supplier_name ?? 'the selected supplier'}.</p></div></div><div className="copilot-evidence"><CopilotEvidence label="Current selected supplier quote" value={itemQuote ? displayAmount(current) : 'Unavailable'} note={itemQuote ? `Quote #${selectedQuote?.id} · ${item}` : 'No saved quote for selected supplier'} /><CopilotEvidence label="Historical low" value={history.length ? displayAmount(historicalLow) : 'Unavailable'} note={history.length ? `${history.length} saved quote record(s)` : 'No earlier saved quote'} /><CopilotEvidence label="Best competing quote" value={competingItem ? displayAmount(competingItem.unit_price) : 'Unavailable'} note={competingItem ? `${competing?.supplier_name} · ${item}` : 'No competing supplier quote'} /><CopilotEvidence label="Negotiation target" value={target ? displayAmount(target) : '—'} note="Editable target submitted to backend" highlight /></div><div className="talking-points"><Eyebrow>Evidence note</Eyebrow><p>The backend creates a rule-based draft from saved quotes. Validate the terms before sending it yourself.</p></div></section><section className="panel module-panel message-panel"><div className="panel__header"><SectionHeading eyebrow="Saved supplier outreach draft" title="Negotiation message" detail="Editable only after backend draft creation · not sent" /></div><textarea className="copilot-message" value={message} readOnly placeholder="Create a saved draft to see the backend generated message." /><div className="message-footer"><span><LockKeyhole size={13} /> Draft only</span><button onClick={() => onToast('The backend only stores the draft. It never contacts the supplier.')}>Why this is simulated <ArrowRight size={13} /></button></div></section></div></>
+  return <><WorkspaceHeader eyebrow="Financial intelligence / negotiation" title="AI negotiation copilot" description="Use saved supplier evidence for a draft. Optional AI can help with wording; BillWise calculates all prices." action={<Button icon={<Copy size={15} />} onClick={() => { void copyMessage() }}>Copy message</Button>} /><ModuleNotice tone={error ? 'warning' : 'info'}>{error || (aiGenerated === null ? 'BillWise calculates price evidence deterministically. Configure OPENAI_API_KEY for optional AI wording; messages are never sent.' : aiGenerated ? 'AI assisted with wording only. Prices and evidence came from BillWise calculations. The draft was not sent.' : 'No AI key or AI service response was available, so BillWise used its evidence-based fallback. The draft was not sent.')}</ModuleNotice><div className="copilot-controls"><label>Supplier<SelectField label="Supplier" value={selectedQuote?.supplier_name ?? ''} onChange={updateSupplier} options={suppliersForItem} /></label><label>Item<SelectField label="Item" value={item} onChange={updateItem} options={itemNames} /></label><label>Target unit price<input type="number" min="0" value={target} onChange={(event) => setTarget(Number(event.target.value))} /></label><label>Tone<SelectField label="Tone" value={tone} onChange={setTone} options={['Professional','Friendly','Firm']} /></label><Button variant="secondary" disabled={saving || !selectedQuote} onClick={() => { void createDraft() }} icon={<Sparkles size={15} />}>{saving ? 'Preparing…' : 'Create saved draft'}</Button></div><div className="copilot-grid"><section className="panel module-panel"><div className="copilot-heading"><div className="copilot-orb"><Sparkles size={19} /></div><div><Eyebrow>Saved price evidence</Eyebrow><h2>Negotiation position</h2><p>Evidence is selected for {item || 'the selected item'} and {selectedQuote?.supplier_name ?? 'the selected supplier'}.</p></div></div><div className="copilot-evidence"><CopilotEvidence label="Current selected supplier quote" value={itemQuote ? displayAmount(current) : 'Unavailable'} note={itemQuote ? `Quote #${selectedQuote?.id} · ${item}` : 'No saved quote for selected supplier'} /><CopilotEvidence label="Historical low" value={history.length ? displayAmount(historicalLow) : 'Unavailable'} note={history.length ? `${history.length} saved quote record(s)` : 'No earlier saved quote'} /><CopilotEvidence label="Best competing quote" value={competingItem ? displayAmount(competingItem.unit_price) : 'Unavailable'} note={competingItem ? `${competing?.supplier_name} · ${item}` : 'No competing supplier quote'} /><CopilotEvidence label="Negotiation target" value={target ? displayAmount(target) : '—'} note="Editable target submitted to backend" highlight /></div><div className="talking-points"><Eyebrow>Evidence note</Eyebrow><p>The backend creates a rule-based draft from saved quotes. Validate the terms before sending it yourself.</p></div></section><section className="panel module-panel message-panel"><div className="panel__header"><SectionHeading eyebrow="Saved supplier outreach draft" title="Negotiation message" detail="Editable only after backend draft creation · not sent" /></div><textarea className="copilot-message" value={message} readOnly placeholder="Create a saved draft to see the backend generated message." /><div className="message-footer"><span><LockKeyhole size={13} /> Draft only</span><button onClick={() => onToast('The backend only stores the draft. It never contacts the supplier.')}>Why this is simulated <ArrowRight size={13} /></button></div></section></div></>
 }
 
 function CopilotEvidence({ label, value, note, highlight = false }: { label: string; value: string; note: string; highlight?: boolean }) { return <div className={cn('copilot-evidence-item', highlight && 'copilot-evidence-item--highlight')}><span>{label}</span><strong>{value}</strong><small>{note}</small></div> }
