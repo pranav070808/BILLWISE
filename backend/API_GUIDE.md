@@ -339,3 +339,10 @@ List saved drafts.
 The local API allows browser requests from `http://localhost:5173` and `http://127.0.0.1:5173` through CORS. Frontend requests should use the base URL `http://127.0.0.1:8000` during local development. Use the `/docs` page to inspect the live request schemas and responses.
 
 
+
+
+## Business Insights
+
+### `GET /api/analytics/summary`
+
+Returns monthly selected-purchase totals, supplier activity and purchase-decision comparison values derived from SQLite records. The `quote_comparison_savings` field is the difference between the highest saved quote and the selected quote; it is a comparison benchmark, not proof of realized or recovered savings. Empty collections are returned when no corresponding records exist.
