@@ -53,6 +53,6 @@ Set `BILLWISE_ACCESS_TOKEN` to require the shared workspace access code. Keep re
 - Business preferences are saved in each browser and are not shared with the backend.
 - Document extraction returns suggestions. Review the original document and confirm every field yourself; unreadable scanned documents need manual entry.
 - Negotiation messages are drafts only. They are never sent automatically.
-- The Render Blueprint requests a paid web service and persistent disk. Review the cost before deploying. SQLite is intended for a single running service and this project is for demonstration data, not real customer or financial records.
+- The Railway guide targets its Free plan for a demo. That plan has limited monthly usage, sleeps when idle, and may stop the service when its credit runs out. See [Railway's current Free plan limits](https://docs.railway.com/pricing/free-plan). Use demo data only.
 
 See [backend/README.md](backend/README.md), [backend/API_GUIDE.md](backend/API_GUIDE.md), and [DEPLOYMENT.md](DEPLOYMENT.md).
